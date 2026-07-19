@@ -3,16 +3,35 @@
 # SSH and rsync transport helpers.
 #
 
-ssh_key_path() {
+# Resolve the managed guest SSH key directory.
+#
+# Outputs:
+# - absolute directory path on stdout
+#
+# Returns:
+# - 0 when a path is resolved
+# - 1 when HOME is missing or the path is invalid
+blue_zone_ssh_keys_home() {
 	local keys_dir
 
 	if [[ -n "${SSH_KEYS_DIR:-}" ]]; then
 		keys_dir="${SSH_KEYS_DIR}"
+	elif [[ -n "${HOME:-}" ]]; then
+		keys_dir="${HOME}/.ssh/blue-zone"
 	else
-		keys_dir="$(blue_zone_config_home)" || return 1
-		keys_dir="${keys_dir}/ssh"
+		echo "blue_zone_ssh_keys_home:: HOME or SSH_KEYS_DIR is required" >&2
+		return 1
 	fi
 	validate_absolute_path "SSH key directory" "${keys_dir}" || return 1
+	printf '%s' "${keys_dir}"
+
+	return 0
+}
+
+ssh_key_path() {
+	local keys_dir
+
+	keys_dir="$(blue_zone_ssh_keys_home)" || return 1
 	printf '%s/blue-zone_ed25519' "${keys_dir}"
 
 	return 0

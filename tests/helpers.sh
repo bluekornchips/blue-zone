@@ -66,7 +66,7 @@ _setup_ssh_keys_tmpdir() {
 _setup_local_config() {
 	LOCAL_CONFIG_DIR="${BATS_TEST_TMPDIR}/config"
 	mkdir -p "${LOCAL_CONFIG_DIR}"
-	LOCAL_CONFIG_FILE="${LOCAL_CONFIG_DIR}/vm.201.json"
+	LOCAL_CONFIG_FILE="${LOCAL_CONFIG_DIR}/vm.100.json"
 	export LOCAL_CONFIG_DIR LOCAL_CONFIG_FILE
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {

@@ -70,7 +70,7 @@ setup() {
 @test "blue-zone compose:: CLI dispatches logs through guest SSH" {
 	mock_ssh
 
-	_run_entry compose 201 logs frigate
+	_run_entry compose 100 logs frigate
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"--project-directory /opt/blue-zone/service/frigate"* ]]
 	[[ "${output}" == *"logs --follow"* ]]
@@ -79,7 +79,7 @@ setup() {
 @test "blue-zone compose:: up tailscale uses the Tailscale project directory" {
 	mock_ssh
 
-	_run_entry compose 201 up tailscale
+	_run_entry compose 100 up tailscale
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"--project-directory /opt/blue-zone/service/tailscale"* ]]
 	[[ "${output}" == *"-f /opt/blue-zone/service/tailscale/docker-compose.yaml"* ]]

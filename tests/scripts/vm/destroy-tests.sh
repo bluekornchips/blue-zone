@@ -27,7 +27,7 @@ _install_qm() {
 }
 
 _write_guest_config() {
-	printf '%s' "$1" >"${CONF_DIR}/201.config"
+	printf '%s' "$1" >"${CONF_DIR}/100.config"
 
 	return 0
 }
@@ -41,14 +41,14 @@ _run_destroy() {
 		CONF_DIR="${CONF_DIR}" \
 		SNIPPETS_DIR="${SNIPPETS_DIR}" \
 		QM_QUERY_ERROR_ID="${QM_QUERY_ERROR_ID:-}" \
-		bash "${DESTROY}" 201 test-guest "${detach}"
+		bash "${DESTROY}" 100 test-guest "${detach}"
 
 	return 0
 }
 
 _write_vendor_snippet() {
 	mkdir -p "${SNIPPETS_DIR}"
-	printf '#cloud-config\npackages: []\n' >"${SNIPPETS_DIR}/blue-zone-vendor-201.yaml"
+	printf '#cloud-config\npackages: []\n' >"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 
 	return 0
 }
@@ -56,7 +56,7 @@ _write_vendor_snippet() {
 @test "destroy.sh:: absent guest is success without destroy" {
 	_run_destroy
 	[[ "${status}" -eq 0 ]]
-	! grep -Fq -- "qm <destroy> <201>" "${FAKE_ROOT}/calls.log"
+	! grep -Fq -- "qm <destroy> <100>" "${FAKE_ROOT}/calls.log"
 }
 
 @test "destroy.sh:: absent guest still removes stale vendor snippet" {
@@ -64,17 +64,17 @@ _write_vendor_snippet() {
 
 	_run_destroy
 	[[ "${status}" -eq 0 ]]
-	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-201.yaml" ]]
+	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
 }
 
 @test "destroy.sh:: query error fails closed" {
-	QM_QUERY_ERROR_ID=201
+	QM_QUERY_ERROR_ID=100
 	export QM_QUERY_ERROR_ID
 
 	_run_destroy
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"failed to query"* ]]
-	! grep -Fq -- "qm <destroy> <201>" "${FAKE_ROOT}/calls.log"
+	! grep -Fq -- "qm <destroy> <100>" "${FAKE_ROOT}/calls.log"
 }
 
 @test "destroy.sh:: unmanaged guest is rejected" {
@@ -83,7 +83,7 @@ _write_vendor_snippet() {
 	_run_destroy
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unmanaged"* ]]
-	! grep -Fq -- "qm <destroy> <201>" "${FAKE_ROOT}/calls.log"
+	! grep -Fq -- "qm <destroy> <100>" "${FAKE_ROOT}/calls.log"
 }
 
 @test "destroy.sh:: template is rejected" {
@@ -92,7 +92,7 @@ _write_vendor_snippet() {
 	_run_destroy
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"template"* ]]
-	! grep -Fq -- "qm <destroy> <201>" "${FAKE_ROOT}/calls.log"
+	! grep -Fq -- "qm <destroy> <100>" "${FAKE_ROOT}/calls.log"
 }
 
 @test "destroy.sh:: unexpected name is rejected" {
@@ -101,7 +101,7 @@ _write_vendor_snippet() {
 	_run_destroy
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unexpected name"* ]]
-	! grep -Fq -- "qm <destroy> <201>" "${FAKE_ROOT}/calls.log"
+	! grep -Fq -- "qm <destroy> <100>" "${FAKE_ROOT}/calls.log"
 }
 
 @test "destroy.sh:: unexpected data disk fails closed" {
@@ -110,7 +110,7 @@ _write_vendor_snippet() {
 	_run_destroy false
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unexpected scsi2"* ]]
-	! grep -Fq -- "qm <destroy> <201>" "${FAKE_ROOT}/calls.log"
+	! grep -Fq -- "qm <destroy> <100>" "${FAKE_ROOT}/calls.log"
 }
 
 @test "destroy.sh:: managed guest detaches and destroys" {
@@ -119,7 +119,7 @@ _write_vendor_snippet() {
 
 	_run_destroy true
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "qm <set> <201> <--delete> <scsi2>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <destroy> <201> <--purge>" "${FAKE_ROOT}/calls.log"
-	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-201.yaml" ]]
+	grep -Fq -- "qm <set> <100> <--delete> <scsi2>" "${FAKE_ROOT}/calls.log"
+	grep -Fq -- "qm <destroy> <100> <--purge>" "${FAKE_ROOT}/calls.log"
+	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
 }

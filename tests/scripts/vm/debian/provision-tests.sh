@@ -85,7 +85,7 @@ EOF
 }
 
 _write_matching_guest() {
-	cat >"${CONF_DIR}/201.config" <<'EOF'
+	cat >"${CONF_DIR}/100.config" <<'EOF'
 name: test-guest
 tags: blue-zone
 memory: 4096
@@ -93,11 +93,11 @@ cores: 2
 kvm: 0
 ciuser: test-user
 ipconfig0: ip=dhcp
-cicustom: vendor=local:snippets/blue-zone-vendor-201.yaml
+cicustom: vendor=local:snippets/blue-zone-vendor-100.yaml
 agent: enabled=1
 sshkeys: ssh-ed25519%20AAAA%20test
 EOF
-	cat >"${SNIPPETS_DIR}/blue-zone-vendor-201.yaml" <<'EOF'
+	cat >"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" <<'EOF'
 #cloud-config
 packages:
   - qemu-guest-agent
@@ -137,7 +137,7 @@ _run_provision() {
 		QM_QUERY_ERROR_ID="${QM_QUERY_ERROR_ID:-}" \
 		QM_FAIL_START="${QM_FAIL_START:-}" \
 		bash <(cat "${REPO_ROOT}/config/default-values.sh" "${PROVISION}") \
-		201 test-guest "${PUBKEY_BASE64}" 9000 local-lvm
+		100 test-guest "${PUBKEY_BASE64}" 9000 local-lvm
 
 	return 0
 }
@@ -148,19 +148,19 @@ _run_provision() {
 	grep -Fq -- "wget" "${FAKE_ROOT}/calls.log"
 	grep -Fq -- "qm <set> <9000> <--tags> <blue-zone>" "${FAKE_ROOT}/calls.log"
 	grep -Fq -- "qm <template> <9000>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <clone> <9000> <201>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <set> <201> <--tags> <blue-zone>" "${FAKE_ROOT}/calls.log"
+	grep -Fq -- "qm <clone> <9000> <100>" "${FAKE_ROOT}/calls.log"
+	grep -Fq -- "qm <set> <100> <--tags> <blue-zone>" "${FAKE_ROOT}/calls.log"
 	[[ "${output}" == *"GUEST_IP=203.0.113.50"* ]]
 }
 
 @test "provision.sh:: removes stale vendor snippet when guest is absent" {
-	printf '#cloud-config\npackages: []\n' >"${SNIPPETS_DIR}/blue-zone-vendor-201.yaml"
+	printf '#cloud-config\npackages: []\n' >"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 
 	_run_provision
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"removing stale snippet for absent VMID 201"* ]]
-	grep -Fq -- "qm <clone> <9000> <201>" "${FAKE_ROOT}/calls.log"
-	[[ -e "${SNIPPETS_DIR}/blue-zone-vendor-201.yaml" ]]
+	[[ "${output}" == *"removing stale snippet for absent VMID 100"* ]]
+	grep -Fq -- "qm <clone> <9000> <100>" "${FAKE_ROOT}/calls.log"
+	[[ -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
 }
 
 @test "provision.sh:: reuses only an exact managed guest" {
@@ -177,7 +177,7 @@ _run_provision() {
 
 @test "provision.sh:: rejects an unmanaged existing guest before mutation" {
 	_write_managed_template
-	printf 'name: test-guest\ntags: other\n' >"${CONF_DIR}/201.config"
+	printf 'name: test-guest\ntags: other\n' >"${CONF_DIR}/100.config"
 
 	_run_provision
 	[[ "${status}" -eq 1 ]]
@@ -188,7 +188,7 @@ _run_provision() {
 
 @test "provision.sh:: rejects a template at the guest VMID" {
 	_write_managed_template
-	cat >"${CONF_DIR}/201.config" <<'EOF'
+	cat >"${CONF_DIR}/100.config" <<'EOF'
 name: test-guest
 template: 1
 tags: blue-zone
@@ -214,12 +214,12 @@ EOF
 }
 
 @test "provision.sh:: query errors fail before mutation" {
-	QM_QUERY_ERROR_ID=201
+	QM_QUERY_ERROR_ID=100
 	export QM_QUERY_ERROR_ID
 
 	_run_provision
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"failed to query VMID 201"* ]]
+	[[ "${output}" == *"failed to query VMID 100"* ]]
 	! grep -Fq -- "qm <create>" "${FAKE_ROOT}/calls.log"
 	! grep -Fq -- "qm <clone>" "${FAKE_ROOT}/calls.log"
 }
@@ -231,7 +231,7 @@ EOF
 	export DATA_DISK DATA_DISK_ALLOW_FILE
 	: >"${DATA_DISK}"
 	_write_matching_guest
-	printf 'scsi2: %s-extra,backup=0\n' "${DATA_DISK}" >>"${CONF_DIR}/201.config"
+	printf 'scsi2: %s-extra,backup=0\n' "${DATA_DISK}" >>"${CONF_DIR}/100.config"
 
 	_run_provision
 	[[ "${status}" -eq 1 ]]
@@ -248,11 +248,11 @@ EOF
 
 	_run_provision
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "qm <set> <201> <--scsi2> <${DATA_DISK},backup=0>" "${FAKE_ROOT}/calls.log"
+	grep -Fq -- "qm <set> <100> <--scsi2> <${DATA_DISK},backup=0>" "${FAKE_ROOT}/calls.log"
 	! grep -Fq -- "mkfs" "${FAKE_ROOT}/calls.log"
 	grep -Fq -- \
 		"UUID=11111111-2222-3333-4444-555555555555" \
-		"${SNIPPETS_DIR}/blue-zone-vendor-201.yaml"
+		"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 }
 
 @test "provision.sh:: cleans up created guest and detaches disk after failure" {
@@ -265,7 +265,7 @@ EOF
 
 	_run_provision
 	[[ "${status}" -eq 1 ]]
-	grep -Fq -- "qm <set> <201> <--delete> <scsi2>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <destroy> <201> <--purge>" "${FAKE_ROOT}/calls.log"
-	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-201.yaml" ]]
+	grep -Fq -- "qm <set> <100> <--delete> <scsi2>" "${FAKE_ROOT}/calls.log"
+	grep -Fq -- "qm <destroy> <100> <--purge>" "${FAKE_ROOT}/calls.log"
+	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
 }

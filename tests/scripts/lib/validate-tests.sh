@@ -15,10 +15,10 @@ setup() {
 }
 
 @test "validate_vmid:: accepts range and rejects leading zeros" {
-	run validate_vmid 201
+	run validate_vmid 100
 	[[ "${status}" -eq 0 ]]
 
-	run validate_vmid 0201
+	run validate_vmid 0100
 	[[ "${status}" -eq 1 ]]
 }
 

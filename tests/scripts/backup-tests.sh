@@ -95,7 +95,7 @@ EOF
 }
 
 @test "blue-zone backup:: CLI supports dry-run selected paths" {
-	_run_entry backup 201 --dry-run "${SCRIPT}"
+	_run_entry backup 100 --dry-run "${SCRIPT}"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"dry-run"* ]]
 	[[ "${output}" == *"${SCRIPT}"* ]]

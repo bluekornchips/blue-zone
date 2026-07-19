@@ -45,9 +45,9 @@ Create config from the public examples:
 ```bash
 config_home="${BLUE_ZONE_CONFIG_HOME:-${XDG_CONFIG_HOME:-${HOME}/.config}/blue-zone}"
 mkdir -p "${config_home}"
-cp config/vm.json.example "${config_home}/vm.201.json"
+cp config/vm.json.example "${config_home}/vm.100.json"
 cp config/backup.json.example "${config_home}/backup.json"
-chmod 0600 "${config_home}/vm.201.json" "${config_home}/backup.json"
+chmod 0600 "${config_home}/vm.100.json" "${config_home}/backup.json"
 ```
 
 Edit those copies. Set `pve_host` and `name` to OpenSSH `Host` aliases that
@@ -66,7 +66,7 @@ Host pve-node
 Host guest-node
   HostName 203.0.113.50
   User blue-zone
-  IdentityFile ~/.config/blue-zone/ssh/blue-zone_ed25519
+  IdentityFile ~/.ssh/blue-zone/blue-zone_ed25519
 ```
 
 If you still have an old `config/targets/vm.<vmid>.json` copy, move it to the
@@ -75,10 +75,10 @@ XDG config directory and delete the checkout copy before publishing.
 The generated guest key defaults to:
 
 ```text
-<config home>/ssh/blue-zone_ed25519
+~/.ssh/blue-zone/blue-zone_ed25519
 ```
 
-`SSH_KEYS_DIR` can override that location for tests and controlled automation.
+`SSH_KEYS_DIR` can override that directory for tests and controlled automation.
 
 ## State and backups
 
@@ -99,25 +99,25 @@ See [docs/restore.md](docs/restore.md) before relying on a backup.
 Start with dry runs:
 
 ```bash
-./scripts/bin/blue-zone.sh vm 201 --dry-run
-./scripts/bin/blue-zone.sh install 201 --forgejo --frigate --tailscale --dry-run
-./scripts/bin/blue-zone.sh backup 201 --dry-run
+./scripts/bin/blue-zone.sh vm 100 --dry-run
+./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --tailscale --dry-run
+./scripts/bin/blue-zone.sh backup 100 --dry-run
 ```
 
 Run changes:
 
 ```bash
-./scripts/bin/blue-zone.sh vm 201
-./scripts/bin/blue-zone.sh install 201 --forgejo --frigate --tailscale
-./scripts/bin/blue-zone.sh compose 201 up
-./scripts/bin/blue-zone.sh compose 201 logs frigate
-./scripts/bin/blue-zone.sh backup 201
+./scripts/bin/blue-zone.sh vm 100
+./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --tailscale
+./scripts/bin/blue-zone.sh compose 100 up
+./scripts/bin/blue-zone.sh compose 100 logs frigate
+./scripts/bin/blue-zone.sh backup 100
 ```
 
 Destroy only the configured guest:
 
 ```bash
-./scripts/bin/blue-zone.sh vm 201 --destroy
+./scripts/bin/blue-zone.sh vm 100 --destroy
 ```
 
 Destroy checks the exact configured name, the `blue-zone` tag, and template
@@ -168,8 +168,8 @@ Tailscale uses browser login, not a pre-auth key. Start the service, read the
 login URL from logs, open it, and approve the node:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 201 up tailscale
-./scripts/bin/blue-zone.sh compose 201 logs tailscale
+./scripts/bin/blue-zone.sh compose 100 up tailscale
+./scripts/bin/blue-zone.sh compose 100 logs tailscale
 ```
 
 State under `/opt/blue-zone/data/tailscale` keeps the node signed in across
@@ -185,9 +185,9 @@ work. `compose logs` needs a service name.
 Make targets route to the CLI:
 
 ```bash
-make up VMID=201
-make logs VMID=201 SERVICE=frigate
-make down VMID=201
+make up VMID=100
+make logs VMID=100 SERVICE=frigate
+make down VMID=100
 ```
 
 ## Verification

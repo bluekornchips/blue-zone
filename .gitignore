@@ -20,6 +20,7 @@
 
 # Accidental operator config left in the checkout
 # Real config belongs under BLUE_ZONE_CONFIG_HOME / XDG config
+# Real guest keys belong under ~/.ssh/blue-zone/
 config/vm.[0-9]*.json
 config/backup.json
 config/ssh/

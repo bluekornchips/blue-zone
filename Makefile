@@ -3,7 +3,7 @@ SHFMT ?= shfmt
 BATS ?= bats
 BZ := ./scripts/bin/blue-zone.sh
 ARGS ?=
-VMID ?= 201
+VMID ?= 100
 SERVICE ?=
 
 TEST := $(shell find tests -type f -name '*-tests.sh' | sort)

@@ -50,7 +50,7 @@ Do not restore from a run with a missing or invalid manifest.
 2. Stop the stack:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 201 down
+./scripts/bin/blue-zone.sh compose 100 down
 ```
 
 3. Preview each transfer. This example restores Forgejo:
@@ -71,7 +71,7 @@ rsync -an --delete \
 6. Start the required service:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 201 up forgejo
+./scripts/bin/blue-zone.sh compose 100 up forgejo
 ```
 
 7. Check container health and application data before reopening access.

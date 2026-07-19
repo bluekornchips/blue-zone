@@ -11,8 +11,9 @@ flowchart TD
   state[workstation state] --> backups[XDG backup directory]
 ```
 
-Private VM config and SSH keys live in the XDG config directory. Backup output
-lives in the XDG state directory. The checkout contains examples only.
+Private VM config lives in the XDG config directory. Managed guest SSH keys
+live under `~/.ssh/blue-zone/`. Backup output lives in the XDG state directory.
+The checkout contains examples only.
 
 ## Local modules
 

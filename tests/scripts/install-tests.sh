@@ -81,13 +81,13 @@ setup() {
 }
 
 @test "blue-zone install:: rejects unsupported service flags" {
-	_run_entry install 201 --unknown
+	_run_entry install 100 --unknown
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unknown service"* ]]
 }
 
 @test "blue-zone install:: dry-run stages selected service files" {
-	_run_entry install 201 --forgejo --frigate --tailscale --dry-run
+	_run_entry install 100 --forgejo --frigate --tailscale --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"Docker CE"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
@@ -96,7 +96,7 @@ setup() {
 }
 
 @test "blue-zone install:: dry-run uses default staging for forgejo and tailscale" {
-	_run_entry install 201 --forgejo --tailscale --dry-run
+	_run_entry install 100 --forgejo --tailscale --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]

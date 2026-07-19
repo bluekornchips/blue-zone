@@ -16,7 +16,7 @@ setup() {
 	DRY_RUN="false"
 	GUEST_TYPE="debian"
 	PVE_HOST="test-pve"
-	GUEST_VMID="201"
+	GUEST_VMID="100"
 	GUEST_NAME="test-guest"
 	GUEST_USER="test-user"
 	GUEST_STORAGE="local-lvm"
@@ -35,7 +35,7 @@ setup() {
 }
 
 _run_vm() {
-	_run_entry vm 201 "$@"
+	_run_entry vm 100 "$@"
 
 	return 0
 }
@@ -46,7 +46,7 @@ _run_vm() {
 	GATEWAY="203.0.113.1"
 	export KVM STATIC_IP GATEWAY
 
-	run remote_provision_cmd c2NyaXB0 201 test-guest AAAA 9000 local-lvm
+	run remote_provision_cmd c2NyaXB0 100 test-guest AAAA 9000 local-lvm
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"base64 -d"* ]]
 	[[ "${output}" == *"CIUSER=test-user"* ]]
