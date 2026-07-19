@@ -24,8 +24,10 @@ Proxmox node:
 - libguestfs-tools
 - jq
 
-The Proxmox SSH alias must connect as an account allowed to run `qm`. Guest
-work uses the configured guest account with passwordless remote `sudo -n`.
+`pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
+Each alias must set `HostName` in SSH config. The Proxmox alias must connect as
+an account allowed to run `qm`. Guest work uses the configured guest account
+with passwordless remote `sudo -n`.
 
 ## Private configuration
 
@@ -48,8 +50,24 @@ cp config/backup.json.example "${config_home}/backup.json"
 chmod 0600 "${config_home}/vm.201.json" "${config_home}/backup.json"
 ```
 
-Edit those copies. Use SSH aliases or documentation addresses such as
+Edit those copies. Set `pve_host` and `name` to OpenSSH `Host` aliases that
+define `HostName`, `User`, and `IdentityFile` in `~/.ssh/config`. Guest
+`ip` and `gateway` may still use documentation addresses such as
 `203.0.113.10`. Do not put operator config in the checkout.
+
+Example SSH config:
+
+```text
+Host pve-node
+  HostName 203.0.113.10
+  User root
+  IdentityFile ~/.ssh/your-pve-key
+
+Host guest-node
+  HostName 203.0.113.50
+  User blue-zone
+  IdentityFile ~/.config/blue-zone/ssh/blue-zone_ed25519
+```
 
 If you still have an old `config/targets/vm.<vmid>.json` copy, move it to the
 XDG config directory and delete the checkout copy before publishing.
@@ -82,7 +100,7 @@ Start with dry runs:
 
 ```bash
 ./scripts/bin/blue-zone.sh vm 201 --dry-run
-./scripts/bin/blue-zone.sh install 201 --forgejo --frigate --dry-run
+./scripts/bin/blue-zone.sh install 201 --forgejo --frigate --tailscale --dry-run
 ./scripts/bin/blue-zone.sh backup 201 --dry-run
 ```
 
@@ -90,7 +108,7 @@ Run changes:
 
 ```bash
 ./scripts/bin/blue-zone.sh vm 201
-./scripts/bin/blue-zone.sh install 201 --forgejo --frigate
+./scripts/bin/blue-zone.sh install 201 --forgejo --frigate --tailscale
 ./scripts/bin/blue-zone.sh compose 201 up
 ./scripts/bin/blue-zone.sh compose 201 logs frigate
 ./scripts/bin/blue-zone.sh backup 201
@@ -131,20 +149,38 @@ config/service/<name>/docker-compose.yaml
 config/service/<name>/  # other service-specific files
 ```
 
-The examples include Forgejo and two generic Frigate cameras. Container images
-are pinned to Linux amd64 manifest digests.
+The examples include Forgejo, two generic Frigate cameras, and Tailscale.
+Container images are pinned to Linux amd64 manifest digests.
 
-Set the camera URLs outside the checkout:
+Workstation environment variables do not reach Compose over SSH. Each service
+Compose run uses that service's staging directory as the project directory, so
+a guest `.env` next to that service's compose file is loaded for that service.
+
+Frigate camera URLs are secrets. Put them on the guest at
+`/opt/blue-zone/service/frigate/.env`:
 
 ```bash
-export FRIGATE_CAMERA_1_URL='rtsp://camera-1.example.test/stream'
-export FRIGATE_CAMERA_2_URL='rtsp://camera-2.example.test/stream'
+FRIGATE_CAMERA_1_URL=rtsp://camera-1.example.test/stream
+FRIGATE_CAMERA_2_URL=rtsp://camera-2.example.test/stream
 ```
+
+Tailscale uses browser login, not a pre-auth key. Start the service, read the
+login URL from logs, open it, and approve the node:
+
+```bash
+./scripts/bin/blue-zone.sh compose 201 up tailscale
+./scripts/bin/blue-zone.sh compose 201 logs tailscale
+```
+
+State under `/opt/blue-zone/data/tailscale` keeps the node signed in across
+restarts. The example uses host networking and adds `NET_ADMIN` plus
+`NET_RAW` so the container can manage the tunnel device.
 
 Install stages each selected service's own Compose file under
 `/opt/blue-zone/service/<name>/docker-compose.yaml` on the guest. The
-`compose` command starts, stops, or tails one service, or every installed
-service at once, through the same SSH transport as other guest work.
+`compose` command starts or stops every installed service, or starts, stops,
+or tails one named service, through the same SSH transport as other guest
+work. `compose logs` needs a service name.
 
 Make targets route to the CLI:
 

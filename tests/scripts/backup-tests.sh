@@ -29,6 +29,7 @@ setup() {
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/frigate/config/config.yaml"* ]]
+	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]
 }
 
 @test "list_config_paths:: rejects parent traversal" {
@@ -66,7 +67,8 @@ EOF
 	jq -e \
 		'.sources.remote == [
 			"/opt/blue-zone/data/forgejo",
-			"/opt/blue-zone/data/frigate/config/config.yaml"
+			"/opt/blue-zone/data/frigate/config/config.yaml",
+			"/opt/blue-zone/data/tailscale"
 		]' "${manifest}" >/dev/null
 	jq -e --arg source "${SCRIPT}" \
 		'.sources.local == [$source]' \
@@ -93,13 +95,7 @@ EOF
 }
 
 @test "blue-zone backup:: CLI supports dry-run selected paths" {
-	run env \
-		REPO_ROOT="${REPO_ROOT}" \
-		LOCAL_CONFIG_DIR="${LOCAL_CONFIG_DIR}" \
-		TARGETS_DIR="${TARGETS_DIR}" \
-		BACKUPS_DIR="${BACKUPS_DIR}" \
-		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
-		"${ENTRY}" backup 201 --dry-run "${SCRIPT}"
+	_run_entry backup 201 --dry-run "${SCRIPT}"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"dry-run"* ]]
 	[[ "${output}" == *"${SCRIPT}"* ]]

@@ -3,19 +3,29 @@
 # Run Docker Compose commands on a configured guest.
 #
 
-compose_files_for() {
+# Run docker compose for one staged service with that service's project directory.
+#
+# Inputs:
+# - $1: install service name
+# - remaining args: docker compose arguments after the file selection
+#
+# Returns:
+# - status from guest_ssh / docker compose
+_compose_service_cmd() {
 	local service="$1"
-	local name
+	shift
 
-	if [[ -n "${service}" ]]; then
-		service_compose_path "${service}"
-		return 0
-	fi
-	for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
-		service_compose_path "${name}"
-	done
+	local compose_file
+	compose_file="$(service_compose_path "${service}")" || return 1
+	local project_dir
+	project_dir="$(dirname "${compose_file}")"
 
-	return 0
+	guest_ssh docker compose \
+		--project-directory "${project_dir}" \
+		-f "${compose_file}" \
+		"$@"
+
+	return $?
 }
 
 run_compose() {
@@ -27,29 +37,32 @@ run_compose() {
 		return 1
 	fi
 
-	local compose_args=()
-	local file
-	while IFS= read -r file; do
-		compose_args+=(-f "${file}")
-	done < <(compose_files_for "${service}")
-
+	local name
 	case "${action}" in
 	up)
-		local up_args=(docker compose "${compose_args[@]}" up -d)
-		[[ -n "${service}" ]] && up_args+=("${service}")
-		guest_ssh "${up_args[@]}"
+		if [[ -n "${service}" ]]; then
+			_compose_service_cmd "${service}" up -d "${service}" || return 1
+		else
+			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
+				_compose_service_cmd "${name}" up -d || return 1
+			done
+		fi
 		;;
 	down)
 		if [[ -n "${service}" ]]; then
 			echo "run_compose:: down does not accept a service" >&2
 			return 1
 		fi
-		guest_ssh docker compose "${compose_args[@]}" down
+		for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
+			_compose_service_cmd "${name}" down || return 1
+		done
 		;;
 	logs)
-		local log_args=(docker compose "${compose_args[@]}" logs --follow)
-		[[ -n "${service}" ]] && log_args+=("${service}")
-		guest_ssh "${log_args[@]}"
+		if [[ -z "${service}" ]]; then
+			echo "run_compose:: logs requires a service" >&2
+			return 1
+		fi
+		_compose_service_cmd "${service}" logs --follow || return 1
 		;;
 	*)
 		echo "run_compose:: action must be up, down, or logs" >&2
@@ -57,7 +70,7 @@ run_compose() {
 		;;
 	esac
 
-	return $?
+	return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

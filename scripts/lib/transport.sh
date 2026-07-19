@@ -18,6 +18,74 @@ ssh_key_path() {
 	return 0
 }
 
+# Append optional -F BLUE_ZONE_SSH_CONFIG onto a named array.
+#
+# Inputs:
+# - $1: name of an existing bash array variable
+#
+# Side Effects:
+# - Appends -F and the config path when BLUE_ZONE_SSH_CONFIG is set
+#
+# Returns:
+# - 0 always
+append_ssh_config_file_flag() {
+	local array_name="$1"
+
+	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
+		eval "${array_name}+=(-F \"\${BLUE_ZONE_SSH_CONFIG}\")"
+	fi
+
+	return 0
+}
+
+# Resolve HostName for an OpenSSH Host alias via ssh -G.
+#
+# Inputs:
+# - $1: OpenSSH Host alias
+#
+# Outputs:
+# - hostname value on stdout
+#
+# Returns:
+# - 0 when ssh -G reports a hostname
+# - 1 when ssh -G fails
+ssh_config_hostname() {
+	local alias="$1"
+	local ssh_args=()
+	append_ssh_config_file_flag ssh_args
+
+	local line
+	line="$(ssh "${ssh_args[@]}" -G "${alias}" | grep '^hostname ' | head -n1)" || {
+		echo "ssh_config_hostname:: failed to resolve '${alias}' via ssh -G" >&2
+		return 1
+	}
+	printf '%s\n' "${line#hostname }"
+
+	return 0
+}
+
+# Require alias to be an OpenSSH Host with HostName set to something else.
+#
+# Inputs:
+# - $1: OpenSSH Host alias
+#
+# Returns:
+# - 0 when HostName differs from the alias
+# - 1 when the alias is invalid or lacks a configured HostName
+require_ssh_config_host() {
+	local alias="$1"
+	local hostname
+
+	validate_ssh_alias "${alias}" || return 1
+	hostname="$(ssh_config_hostname "${alias}")" || return 1
+	if [[ "${hostname}" == "${alias}" ]]; then
+		echo "require_ssh_config_host:: '${alias}' needs an OpenSSH Host block with HostName set" >&2
+		return 1
+	fi
+
+	return 0
+}
+
 base64_encode_file() {
 	local file="$1"
 
@@ -60,26 +128,6 @@ ensure_ssh_key() {
 	return $?
 }
 
-reset_known_host() {
-	local host="$1"
-	local find_status=0
-
-	ssh-keygen -F "${host}" >/dev/null 2>&1 || find_status=$?
-	if [[ "${find_status}" -ne 0 ]]; then
-		if [[ "${find_status}" -eq 1 ]]; then
-			return 0
-		fi
-		echo "reset_known_host:: failed to query known_hosts for ${host}" >&2
-		return 1
-	fi
-	if ! ssh-keygen -R "${host}" >/dev/null 2>&1; then
-		echo "reset_known_host:: failed to remove stale key for ${host}" >&2
-		return 1
-	fi
-
-	return 0
-}
-
 remote_shell_cmd() {
 	local out=""
 	local escaped
@@ -97,13 +145,63 @@ build_guest_ssh_args() {
 	local key
 	key="$(ssh_key_path)" || return 1
 	GUEST_SSH_ARGS=(-i "${key}" -o BatchMode=yes)
-
-	if [[ "${REMOTE_SSH_TRUST_HOST:-}" == "true" ]]; then
-		GUEST_SSH_ARGS+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
+		append_ssh_config_file_flag GUEST_SSH_ARGS
 	else
-		GUEST_SSH_ARGS+=(-o StrictHostKeyChecking=accept-new)
+		GUEST_SSH_ARGS+=(
+			-o StrictHostKeyChecking=accept-new
+			-o ConnectTimeout=5
+		)
 	fi
-	GUEST_SSH_ARGS+=(-o ConnectTimeout=5)
+
+	return 0
+}
+
+# Remove a host from the local known_hosts file when present.
+#
+# Inputs:
+# - $1: OpenSSH Host alias or HostName
+#
+# Returns:
+# - 0 when the entry is absent or removed
+# - 1 when ssh-keygen fails unexpectedly
+reset_known_host() {
+	local host="$1"
+	local status=0
+
+	ssh-keygen -F "${host}" >/dev/null 2>&1 || status=$?
+	if [[ "${status}" -eq 1 ]]; then
+		return 0
+	fi
+	if [[ "${status}" -ne 0 ]]; then
+		echo "reset_known_host:: failed to query known_hosts for ${host}" >&2
+		return 1
+	fi
+	if ! ssh-keygen -R "${host}" >/dev/null 2>&1; then
+		echo "reset_known_host:: failed to remove stale key for ${host}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+# Clear known_hosts for a guest alias and its resolved HostName.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the guest
+#
+# Returns:
+# - 0 when clear succeeds
+# - 1 when HostName resolution or known_hosts update fails
+reset_guest_known_hosts() {
+	local alias="$1"
+	local hostname
+
+	reset_known_host "${alias}" || return 1
+	hostname="$(ssh_config_hostname "${alias}")" || return 1
+	if [[ "${hostname}" != "${alias}" ]]; then
+		reset_known_host "${hostname}" || return 1
+	fi
 
 	return 0
 }
@@ -111,6 +209,7 @@ build_guest_ssh_args() {
 pve_ssh() {
 	local remote_cmd="$1"
 	local ssh_args=(-o BatchMode=yes -o ConnectTimeout=10)
+	append_ssh_config_file_flag ssh_args
 
 	# Caller supplies a pre-escaped remote command, so we expand on the client on purpose.
 	# shellcheck disable=SC2029
@@ -124,6 +223,7 @@ remote_ssh() {
 	local host="$2"
 	shift 2
 
+	validate_ssh_alias "${host}" || return 1
 	build_guest_ssh_args || return 1
 	local remote_cmd
 	remote_cmd="$(remote_shell_cmd "$@")" || return 1

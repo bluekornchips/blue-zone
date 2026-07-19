@@ -153,6 +153,16 @@ _run_provision() {
 	[[ "${output}" == *"GUEST_IP=203.0.113.50"* ]]
 }
 
+@test "provision.sh:: removes stale vendor snippet when guest is absent" {
+	printf '#cloud-config\npackages: []\n' >"${SNIPPETS_DIR}/blue-zone-vendor-201.yaml"
+
+	_run_provision
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"removing stale snippet for absent VMID 201"* ]]
+	grep -Fq -- "qm <clone> <9000> <201>" "${FAKE_ROOT}/calls.log"
+	[[ -e "${SNIPPETS_DIR}/blue-zone-vendor-201.yaml" ]]
+}
+
 @test "provision.sh:: reuses only an exact managed guest" {
 	_write_managed_template
 	_write_matching_guest

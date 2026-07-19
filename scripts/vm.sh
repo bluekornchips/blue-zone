@@ -34,42 +34,51 @@ remote_provision_cmd() {
 	return $?
 }
 
+# Probe guest SSH on an OpenSSH Host alias until ready or timed out.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the guest
+#
+# Reads environment:
+# - GUEST_USER
+# - WAIT_SSH_SECONDS / DEFAULT_WAIT_SSH_SECONDS
+# - WAIT_SSH_SLEEP / DEFAULT_WAIT_SSH_SLEEP
+#
+# Side Effects:
+# - Writes progress lines to stdout
+#
+# Returns:
+# - 0 when a probe succeeds
+# - 1 when the wait times out
 wait_guest_ssh() {
 	local host="$1"
 	local timeout="${WAIT_SSH_SECONDS:-${DEFAULT_WAIT_SSH_SECONDS}}"
-	local deadline=$((SECONDS + timeout))
+	local started=$SECONDS
+	local deadline=$((started + timeout))
 	local sleep_for="${WAIT_SSH_SLEEP:-${DEFAULT_WAIT_SSH_SLEEP}}"
-	local attempt=0
+	local elapsed=0
 	local last_error=""
 
 	echo "wait_guest_ssh:: wait for guest SSH; timeout ${timeout}s"
 	while ((SECONDS < deadline)); do
-		attempt=$((attempt + 1))
-		if last_error="$(REMOTE_SSH_TRUST_HOST=true remote_ssh \
-			"${GUEST_USER}" "${host}" true 2>&1)"; then
-			echo "wait_guest_ssh:: ready after ${attempt} attempts"
+		elapsed=$((SECONDS - started))
+		if last_error="$(remote_ssh "${GUEST_USER}" "${host}" true 2>&1)"; then
+			elapsed=$((SECONDS - started))
+			echo "wait_guest_ssh:: ready after ${elapsed}s"
 			return 0
 		fi
-		if [[ "${attempt}" -eq 1 || $((attempt % 6)) -eq 0 ]]; then
-			echo "wait_guest_ssh:: still waiting; attempt ${attempt}"
+		elapsed=$((SECONDS - started))
+		if ((elapsed == 0 || elapsed % 30 == 0)); then
+			echo "wait_guest_ssh:: still waiting; ${elapsed}s"
 		fi
 		sleep "${sleep_for}"
 	done
 
-	echo "wait_guest_ssh:: timed out after ${attempt} attempts" >&2
+	elapsed=$((SECONDS - started))
+	echo "wait_guest_ssh:: timed out after ${elapsed}s" >&2
 	[[ -n "${last_error}" ]] && echo "wait_guest_ssh:: last probe failed" >&2
 
 	return 1
-}
-
-cleanup_vm_output() {
-	local output_file="$1"
-
-	if [[ -f "${output_file}" ]]; then
-		rm -f "${output_file}"
-	fi
-
-	return 0
 }
 
 run_vm() {
@@ -90,7 +99,6 @@ run_vm() {
 		return 0
 	fi
 
-	reset_known_host "${GUEST_NAME}" || return 1
 	local key
 	key="$(ssh_key_path)" || return 1
 	local public_key="${key}.pub"
@@ -120,39 +128,15 @@ run_vm() {
 		"${GUEST_TEMPLATE}" \
 		"${GUEST_STORAGE}")" || return 1
 
-	local remote_output
-	remote_output="$(mktemp "${TMPDIR:-/tmp}/blue-zone-vm.XXXXXX")" || return 1
-	trap 'cleanup_vm_output "${remote_output}"' RETURN
 	echo "run_vm:: provision VMID ${GUEST_VMID} on ${PVE_HOST}"
-	pve_ssh "${remote_command}" | tee "${remote_output}" || {
-		local pipeline_status=("${PIPESTATUS[@]}")
-		echo "run_vm:: remote provision failed with ssh ${pipeline_status[0]}, tee ${pipeline_status[1]}" >&2
-		return 1
-	}
-
-	local guest_ip=""
-	local output_line
-	while IFS= read -r output_line || [[ -n "${output_line}" ]]; do
-		case "${output_line}" in
-		GUEST_IP=*)
-			guest_ip="${output_line#GUEST_IP=}"
-			;;
-		esac
-	done <"${remote_output}" || return 1
-	guest_ip="${guest_ip//$'\r'/}"
-	guest_ip="${guest_ip//[[:space:]]/}"
-	validate_ipv4 "${guest_ip}" || {
-		echo "run_vm:: remote provision returned no valid guest IP" >&2
-		return 1
-	}
-
-	reset_known_host "${guest_ip}" || return 1
-	wait_guest_ssh "${guest_ip}" || return 1
-	if ! remote_ssh "${GUEST_USER}" "${guest_ip}" true >/dev/null 2>&1; then
-		echo "run_vm:: final guest SSH check failed" >&2
+	if ! pve_ssh "${remote_command}"; then
+		echo "run_vm:: remote provision failed" >&2
 		return 1
 	fi
 
+	echo "run_vm:: provision finished for SSH alias ${GUEST_NAME}"
+	reset_guest_known_hosts "${GUEST_NAME}" || return 1
+	wait_guest_ssh "${GUEST_NAME}" || return 1
 	echo "run_vm:: managed guest is ready as SSH alias ${GUEST_NAME}"
 
 	return 0
@@ -180,7 +164,7 @@ destroy_vm() {
 		echo "destroy_vm:: remote safety gate or destroy failed" >&2
 		return 1
 	fi
-	reset_known_host "${GUEST_NAME}" || return 1
+	reset_guest_known_hosts "${GUEST_NAME}" || return 1
 	echo "destroy_vm:: configured guest absent or destroyed"
 
 	return 0

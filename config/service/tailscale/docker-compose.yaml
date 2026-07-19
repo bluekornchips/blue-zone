@@ -1,0 +1,29 @@
+services:
+  tailscale:
+    image: "${TAILSCALE_IMAGE:-tailscale/tailscale@sha256:6dba149843cfd9171bbd602b17a71b0fb7955c13f96f534877075c915abbc072}"
+    platform: linux/amd64
+    container_name: tailscale
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: "127.0.0.1:9002"
+    volumes:
+      - /opt/blue-zone/data/tailscale:/var/lib/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --spider
+        - -q
+        - http://127.0.0.1:9002/healthz
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s

@@ -340,8 +340,8 @@ guest_config_matches() {
 preflight_guest() {
 	if [[ "${GUEST_EXISTS}" != "true" ]]; then
 		if [[ -e "${SNIPPETS_DIR}/${SNIPPET_NAME}" ]]; then
-			echo "preflight_guest:: refusing stale snippet for absent VMID ${VMID}" >&2
-			return 1
+			echo "preflight_guest:: removing stale snippet for absent VMID ${VMID}"
+			rm -f "${SNIPPETS_DIR}/${SNIPPET_NAME}" || return 1
 		fi
 		return 0
 	fi

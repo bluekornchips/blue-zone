@@ -76,7 +76,20 @@ usage() {
 	[[ "${output}" == *"cannot equal"* ]]
 }
 
-@test "remote_ssh:: passes exact SSH option arguments" {
+@test "load_local_config:: rejects SSH aliases without HostName" {
+	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+Host bare-alias
+  User root
+EOF
+	printf '{"type":"debian","pve_host":"bare-alias","name":"test-guest","guest_user":"test-user"}\n' \
+		>"${LOCAL_CONFIG_FILE}"
+
+	run load_local_config 201
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"HostName"* ]]
+}
+
+@test "remote_ssh:: passes exact SSH option arguments with config file" {
 	ssh() {
 		printf '<%s>\n' "$@"
 
@@ -92,10 +105,8 @@ usage() {
 		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
 		BatchMode=yes \
-		-o \
-		StrictHostKeyChecking=accept-new \
-		-o \
-		ConnectTimeout=5 \
+		-F \
+		"${BLUE_ZONE_SSH_CONFIG}" \
 		-l \
 		test-user \
 		test-guest \
@@ -103,16 +114,32 @@ usage() {
 	[[ "${output}" == "${expected}" ]]
 }
 
-@test "reset_known_host:: missing entry is success" {
-	ssh-keygen() {
-		[[ "${1:-}" == "-F" ]] && return 1
+@test "remote_ssh:: uses accept-new and ConnectTimeout without config file" {
+	unset BLUE_ZONE_SSH_CONFIG
+	ssh() {
+		printf '<%s>\n' "$@"
 
-		return 99
+		return 0
 	}
-	export -f ssh-keygen
+	export -f ssh
 
-	run reset_known_host "test-guest"
+	run remote_ssh "test-user" "test-guest" true
 	[[ "${status}" -eq 0 ]]
+	local expected
+	expected="$(printf '<%s>\n' \
+		-i \
+		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
+		-o \
+		BatchMode=yes \
+		-o \
+		StrictHostKeyChecking=accept-new \
+		-o \
+		ConnectTimeout=5 \
+		-l \
+		test-user \
+		test-guest \
+		true)"
+	[[ "${output}" == "${expected}" ]]
 }
 
 @test "services:: install list matches the on-disk service directories" {

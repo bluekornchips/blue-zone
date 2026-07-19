@@ -84,6 +84,18 @@ _setup_local_config() {
 }
 EOF
 
+	BLUE_ZONE_SSH_CONFIG="${BATS_TEST_TMPDIR}/ssh-config"
+	export BLUE_ZONE_SSH_CONFIG
+	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+Host test-pve
+  HostName 203.0.113.10
+  User root
+
+Host test-guest
+  HostName 203.0.113.50
+  User test-user
+EOF
+
 	return 0
 }
 
@@ -95,10 +107,36 @@ _setup_backup_targets() {
 {
   "paths": [
     "/opt/blue-zone/data/forgejo",
-    "/opt/blue-zone/data/frigate/config/config.yaml"
+    "/opt/blue-zone/data/frigate/config/config.yaml",
+    "/opt/blue-zone/data/tailscale"
   ]
 }
 EOF
+
+	return 0
+}
+
+_run_entry() {
+	run env \
+		REPO_ROOT="${REPO_ROOT}" \
+		LOCAL_CONFIG_DIR="${LOCAL_CONFIG_DIR}" \
+		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
+		BLUE_ZONE_SSH_CONFIG="${BLUE_ZONE_SSH_CONFIG}" \
+		TARGETS_DIR="${TARGETS_DIR:-}" \
+		BACKUPS_DIR="${BACKUPS_DIR:-}" \
+		"${ENTRY}" "$@"
+
+	return 0
+}
+
+_assert_all_service_compose_flags() {
+	local output_text="$1"
+	local service
+
+	while IFS= read -r service; do
+		[[ "${output_text}" == *"--project-directory /opt/blue-zone/service/${service}"* ]] || return 1
+		[[ "${output_text}" == *"-f /opt/blue-zone/service/${service}/docker-compose.yaml"* ]] || return 1
+	done < <(list_install_services)
 
 	return 0
 }

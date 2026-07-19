@@ -35,4 +35,8 @@ down:
 	@$(BZ) compose "$(VMID)" down
 
 logs:
-	@$(BZ) compose "$(VMID)" logs $(if $(strip $(SERVICE)),"$(SERVICE)")
+	@if [ -z "$(strip $(SERVICE))" ]; then \
+		echo "make logs:: set SERVICE=<name>" >&2; \
+		exit 1; \
+	fi
+	@$(BZ) compose "$(VMID)" logs "$(SERVICE)"

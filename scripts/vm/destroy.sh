@@ -6,6 +6,8 @@
 VMID="${1:-}"
 EXPECTED_NAME="${2:-}"
 DETACH="${3:-false}"
+SNIPPETS_DIR="${SNIPPETS_DIR:-/var/lib/vz/snippets}"
+SNIPPET_NAME="blue-zone-vendor-${VMID}.yaml"
 
 config_value() {
 	local config="$1"
@@ -94,6 +96,14 @@ detach_data_disk() {
 	return 0
 }
 
+remove_vendor_snippet() {
+	if [[ -e "${SNIPPETS_DIR}/${SNIPPET_NAME}" ]]; then
+		rm -f "${SNIPPETS_DIR}/${SNIPPET_NAME}" || return 1
+	fi
+
+	return 0
+}
+
 main() {
 	local config
 	local query_status=0
@@ -101,6 +111,7 @@ main() {
 	if [[ "${query_status}" -ne 0 ]]; then
 		case "${config}" in
 		*"does not exist"* | *"unable to find configuration file"*)
+			remove_vendor_snippet || return 1
 			return 0
 			;;
 		*)
@@ -115,9 +126,10 @@ main() {
 	if [[ "${DETACH}" == "true" ]]; then
 		detach_data_disk "${config}" || return 1
 	fi
-	qm destroy "${VMID}" --purge
+	qm destroy "${VMID}" --purge || return 1
+	remove_vendor_snippet || return 1
 
-	return $?
+	return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -27,7 +27,9 @@ setup() {
 	run run_compose up forgejo
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"sudo -n docker compose"* ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/forgejo/docker-compose.yaml up -d forgejo"* ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/service/forgejo"* ]]
+	[[ "${output}" == *"-f /opt/blue-zone/service/forgejo/docker-compose.yaml"* ]]
+	[[ "${output}" == *"up -d forgejo"* ]]
 	[[ "${output}" != *"frigate"* ]]
 }
 
@@ -36,8 +38,7 @@ setup() {
 
 	run run_compose up
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/forgejo/docker-compose.yaml"* ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/frigate/docker-compose.yaml"* ]]
+	_assert_all_service_compose_flags "${output}"
 	[[ "${output}" == *"up -d"* ]]
 }
 
@@ -46,8 +47,7 @@ setup() {
 
 	run run_compose down
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/forgejo/docker-compose.yaml"* ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/frigate/docker-compose.yaml"* ]]
+	_assert_all_service_compose_flags "${output}"
 	[[ "${output}" == *"down"* ]]
 }
 
@@ -59,14 +59,29 @@ setup() {
 	[[ "${output}" == *"does not accept"* ]]
 }
 
+@test "run_compose:: logs requires a service" {
+	mock_ssh
+
+	run run_compose logs
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"requires a service"* ]]
+}
+
 @test "blue-zone compose:: CLI dispatches logs through guest SSH" {
 	mock_ssh
 
-	run env \
-		REPO_ROOT="${REPO_ROOT}" \
-		LOCAL_CONFIG_DIR="${LOCAL_CONFIG_DIR}" \
-		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
-		"${ENTRY}" compose 201 logs frigate
+	_run_entry compose 201 logs frigate
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"logs --follow frigate"* ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/service/frigate"* ]]
+	[[ "${output}" == *"logs --follow"* ]]
+}
+
+@test "blue-zone compose:: up tailscale uses the Tailscale project directory" {
+	mock_ssh
+
+	_run_entry compose 201 up tailscale
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/service/tailscale"* ]]
+	[[ "${output}" == *"-f /opt/blue-zone/service/tailscale/docker-compose.yaml"* ]]
+	[[ "${output}" == *"up -d tailscale"* ]]
 }

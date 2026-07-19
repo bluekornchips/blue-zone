@@ -9,9 +9,10 @@ Usage: $(basename "$0") <command> <vmid> [options]
 
 Commands:
   vm <vmid> [--destroy|--force] [-r|--dry-run]
-  install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
+  install <vmid> [--forgejo] [--frigate] [--tailscale] [--force] [-r|--dry-run]
   backup <vmid> [-r|--dry-run] [PATH...]
-  compose <vmid> up|down|logs [service]
+  compose <vmid> up|down [service]
+  compose <vmid> logs <service>
 
 VM config is read from the blue-zone XDG config directory.
 Use config/vm.json.example and config/backup.json.example as templates.

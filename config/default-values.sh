@@ -20,7 +20,7 @@ DEFAULT_KVM=0
 
 # scripts/vm.sh
 DEFAULT_WAIT_SSH_SECONDS=600
-DEFAULT_WAIT_SSH_SLEEP=5
+DEFAULT_WAIT_SSH_SLEEP=10
 
 # scripts/remote/docker.sh
 DEFAULT_APT_KEYRINGS_DIR=/etc/apt/keyrings

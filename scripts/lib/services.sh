@@ -5,7 +5,7 @@
 
 source "${BASH_SOURCE%/*}/../../config/default-values.sh"
 
-SUPPORTED_INSTALL_SERVICES=(forgejo frigate)
+SUPPORTED_INSTALL_SERVICES=(forgejo frigate tailscale)
 SERVICE_STAGING_DIR="${SERVICE_STAGING_DIR:-${DEFAULT_SERVICE_STAGING_DIR}}"
 
 list_install_services() {

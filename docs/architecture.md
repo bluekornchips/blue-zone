@@ -68,8 +68,10 @@ errors, templates, unmarked guests, and name mismatches.
 Install validates every local asset and remote privilege access before copying
 service files. Files use guest-side `mktemp`, `tee`, and atomic rename.
 
-The Compose CLI uses the same guest transport. Make targets call this CLI and
-do not parse private config themselves.
+The Compose CLI uses the same guest transport and runs each staged service
+with that service's project directory so a guest `.env` beside the compose
+file is loaded. Make targets call this CLI and do not parse private config
+themselves.
 
 ## Backups
 

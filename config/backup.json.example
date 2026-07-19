@@ -1,6 +1,7 @@
 {
   "paths": [
     "/opt/blue-zone/data/forgejo",
-    "/opt/blue-zone/data/frigate/config/config.yaml"
+    "/opt/blue-zone/data/frigate/config/config.yaml",
+    "/opt/blue-zone/data/tailscale"
   ]
 }

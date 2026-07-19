@@ -183,13 +183,12 @@ prepare_program() {
 	local compose_destination
 	compose_destination="$(service_compose_path "${name}")" || return 1
 
+	if ! is_install_service "${name}"; then
+		echo "prepare_program:: unsupported service '${name}'" >&2
+		return 1
+	fi
+
 	case "${name}" in
-	forgejo)
-		ensure_dirs \
-			"/opt/blue-zone/data/forgejo" \
-			"$(dirname "${compose_destination}")" || return 1
-		copy_file "config/service/forgejo/docker-compose.yaml" "${compose_destination}"
-		;;
 	frigate)
 		ensure_dirs \
 			"/opt/blue-zone/data/frigate/config" \
@@ -201,8 +200,10 @@ prepare_program() {
 			"/opt/blue-zone/data/frigate/config/config.yaml"
 		;;
 	*)
-		echo "prepare_program:: unsupported service '${name}'" >&2
-		return 1
+		ensure_dirs \
+			"/opt/blue-zone/data/${name}" \
+			"$(dirname "${compose_destination}")" || return 1
+		copy_file "config/service/${name}/docker-compose.yaml" "${compose_destination}"
 		;;
 	esac
 

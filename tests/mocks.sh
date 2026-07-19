@@ -5,39 +5,16 @@
 
 mock_ssh() {
 	ssh() {
+		local arg
+		for arg in "$@"; do
+			if [[ "${arg}" == "-G" ]]; then
+				command ssh "$@"
+				return $?
+			fi
+		done
 		printf 'ssh mock'
 		printf ' <%s>' "$@"
 		printf '\n'
-
-		return 0
-	}
-	export -f ssh
-
-	return 0
-}
-
-mock_ssh_fail() {
-	ssh() {
-		printf 'ssh mock failure\n' >&2
-
-		return 1
-	}
-	export -f ssh
-
-	return 0
-}
-
-mock_ssh_provision() {
-	MOCK_SSH_GUEST_IP="${1:-203.0.113.50}"
-	export MOCK_SSH_GUEST_IP
-
-	ssh() {
-		printf 'ssh mock'
-		printf ' <%s>' "$@"
-		printf '\n'
-		if [[ "$*" == *blue-zone-provision* || "$*" == *base64\ -d* ]]; then
-			printf 'GUEST_IP=%s\n' "${MOCK_SSH_GUEST_IP}"
-		fi
 
 		return 0
 	}
@@ -61,9 +38,14 @@ mock_rsync() {
 
 mock_ssh_keygen() {
 	ssh-keygen() {
-		if [[ "${1:-}" == "-F" ]]; then
+		case "${1:-}" in
+		-F)
 			return 1
-		fi
+			;;
+		-R)
+			return 0
+			;;
+		esac
 		printf 'ssh-keygen mock'
 		printf ' <%s>' "$@"
 		printf '\n'

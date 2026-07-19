@@ -35,11 +35,7 @@ setup() {
 }
 
 _run_vm() {
-	run env \
-		REPO_ROOT="${REPO_ROOT}" \
-		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
-		LOCAL_CONFIG_DIR="${LOCAL_CONFIG_DIR}" \
-		"${ENTRY}" vm 201 "$@"
+	_run_entry vm 201 "$@"
 
 	return 0
 }
@@ -61,18 +57,27 @@ _run_vm() {
 @test "wait_guest_ssh:: succeeds after a working probe" {
 	mock_ssh
 
-	run wait_guest_ssh 203.0.113.50
+	run wait_guest_ssh test-guest
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"ready after"* ]]
 }
 
-@test "run_vm:: extracts a valid guest address and checks SSH" {
+@test "reset_guest_known_hosts:: clears alias and HostName when absent" {
+	mock_ssh_keygen
+
+	run reset_guest_known_hosts test-guest
+	[[ "${status}" -eq 0 ]]
+}
+
+@test "run_vm:: provisions over PVE SSH and waits for guest SSH" {
 	write_mock_ssh_keys
-	mock_ssh_provision 203.0.113.50
+	mock_ssh
 
 	run run_vm
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"managed guest is ready"* ]]
+	[[ "${output}" == *"provision finished for SSH alias test-guest"* ]]
+	[[ "${output}" == *"wait_guest_ssh"* ]]
+	[[ "${output}" == *"managed guest is ready as SSH alias test-guest"* ]]
 }
 
 @test "blue-zone vm:: destroy accepts only the configured VMID" {

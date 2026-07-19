@@ -1,7 +1,7 @@
 {
   "type": "debian",
-  "pve_host": "pve-node.example.test",
-  "name": "guest.example.test",
+  "pve_host": "pve-node",
+  "name": "guest-node",
   "guest_user": "blue-zone",
   "storage": "local-lvm",
   "template": 9000,

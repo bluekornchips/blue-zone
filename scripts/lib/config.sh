@@ -126,8 +126,8 @@ load_local_config() {
 	fi
 
 	validate_provisioner_type "${type}" || return 1
-	validate_ssh_alias "${pve_host}" || return 1
-	validate_ssh_alias "${name}" || return 1
+	require_ssh_config_host "${pve_host}" || return 1
+	require_ssh_config_host "${name}" || return 1
 	validate_linux_username "${guest_user}" || return 1
 	validate_storage_name "${storage}" || return 1
 	validate_positive_int "template" "${template}" 100 "${VMID_MAX}" || return 1
