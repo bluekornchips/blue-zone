@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#
+# Install Docker CE from Docker's Debian repository.
+#
+
+APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-${DEFAULT_APT_KEYRINGS_DIR}}"
+APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
+OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
+APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS:-${DEFAULT_APT_LOCK_WAIT_SECONDS}}"
+APT_OPTS=(-o "DPkg::Lock::Timeout=${APT_LOCK_WAIT_SECONDS}")
+
+main() {
+	if dpkg -s docker-ce >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+		return 0
+	fi
+
+	. "${OS_RELEASE_FILE}"
+	if [[ ! "${VERSION_CODENAME:-}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+		echo "docker.sh:: invalid VERSION_CODENAME in ${OS_RELEASE_FILE}" >&2
+		return 1
+	fi
+	local architecture
+	architecture="$(dpkg --print-architecture)"
+	if [[ ! "${architecture}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+		echo "docker.sh:: invalid package architecture" >&2
+		return 1
+	fi
+
+	apt-get "${APT_OPTS[@]}" update
+	apt-get "${APT_OPTS[@]}" install -y ca-certificates curl
+	install -m 0755 -d "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}"
+
+	local key_temp
+	key_temp="$(mktemp "${APT_KEYRINGS_DIR}/docker.asc.XXXXXX")"
+	trap 'rm -f "${key_temp}"' EXIT
+	curl -fsSL "https://download.docker.com/linux/debian/gpg" -o "${key_temp}"
+	chmod 0644 "${key_temp}"
+	mv "${key_temp}" "${APT_KEYRINGS_DIR}/docker.asc"
+	trap - EXIT
+
+	cat >"${APT_SOURCES_DIR}/docker.sources" <<SRC
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: ${VERSION_CODENAME}
+Components: stable
+Architectures: ${architecture}
+Signed-By: ${APT_KEYRINGS_DIR}/docker.asc
+SRC
+
+	apt-get "${APT_OPTS[@]}" update
+	apt-get "${APT_OPTS[@]}" install -y \
+		docker-ce \
+		docker-ce-cli \
+		containerd.io \
+		docker-buildx-plugin \
+		docker-compose-plugin
+	systemctl enable --now docker
+	docker compose version >/dev/null
+
+	return $?
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	set -euo pipefail
+	umask 077
+	main "$@"
+	exit $?
+fi

@@ -1,0 +1,42 @@
+#!/usr/bin/env bats
+
+load ../../helpers.sh
+
+setup_file() {
+	_setup_cli
+
+	return 0
+}
+
+@test "blue-zone:: no arguments prints usage and fails" {
+	run "${ENTRY}"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"Usage:"* ]]
+}
+
+@test "blue-zone:: help lists all commands" {
+	run "${ENTRY}" --help
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"vm"* ]]
+	[[ "${output}" == *"install"* ]]
+	[[ "${output}" == *"backup"* ]]
+	[[ "${output}" == *"compose"* ]]
+}
+
+@test "blue-zone:: unknown command fails" {
+	run "${ENTRY}" unknown
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unknown command"* ]]
+}
+
+@test "load_repo:: resolves from entrypoint outside a Git working tree" {
+	run bash -c '
+		cd "$1" || exit 1
+		unset REPO_ROOT GIT_ROOT
+		source "$2"
+		load_repo || exit 1
+		printf "%s\n%s\n" "${REPO_ROOT}" "${GIT_ROOT}"
+	' _ "${BATS_TEST_TMPDIR}" "${ENTRY}"
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"${REPO_ROOT}"* ]]
+}

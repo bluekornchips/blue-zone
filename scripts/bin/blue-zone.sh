@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+#
+# blue-zone command line entrypoint.
+#
+
+usage() {
+	cat <<EOF
+Usage: $(basename "$0") <command> <vmid> [options]
+
+Commands:
+  vm <vmid> [--destroy|--force] [-r|--dry-run]
+  install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
+  backup <vmid> [-r|--dry-run] [PATH...]
+  compose <vmid> up|down|logs [service]
+
+VM config is read from the blue-zone XDG config directory.
+Use config/vm.json.example and config/backup.json.example as templates.
+
+Global:
+  -h, --help    Show this help
+EOF
+
+	return 0
+}
+
+load_repo() {
+	if [[ -z "${REPO_ROOT:-}" ]]; then
+		local entry_dir
+		entry_dir="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)" || {
+			echo "load_repo:: failed to resolve entrypoint directory" >&2
+			return 1
+		}
+		REPO_ROOT="$(cd "${entry_dir}/../.." && pwd -P)" || {
+			echo "load_repo:: failed to resolve repository root" >&2
+			return 1
+		}
+	fi
+	if [[ ! -f "${REPO_ROOT}/scripts/lib/common.sh" ]]; then
+		echo "load_repo:: invalid repository root ${REPO_ROOT}" >&2
+		return 1
+	fi
+
+	GIT_ROOT="${REPO_ROOT}"
+	export REPO_ROOT GIT_ROOT
+	source "${REPO_ROOT}/scripts/lib/common.sh"
+	source "${REPO_ROOT}/scripts/lib/services.sh"
+
+	return 0
+}
+
+source_module() {
+	local module="$1"
+	local path="${REPO_ROOT}/scripts/${module}"
+
+	if [[ ! -f "${path}" ]]; then
+		echo "source_module:: missing ${path}" >&2
+		return 1
+	fi
+	source "${path}"
+
+	return 0
+}
+
+bootstrap_command() {
+	local module="$1"
+	shift
+
+	require_commands "$@" || return 1
+	source_module "${module}"
+
+	return $?
+}
+
+_vm() {
+	bootstrap_command "vm.sh" jq ssh base64 ssh-keygen tee mktemp || return 1
+	DRY_RUN="false"
+	local destroy="false"
+	local force="false"
+	local vmid=""
+
+	while [[ $# -gt 0 ]]; do
+		case "${1}" in
+		-h | --help)
+			usage
+			return 0
+			;;
+		-r | --dry-run)
+			DRY_RUN="true"
+			;;
+		--destroy)
+			destroy="true"
+			;;
+		--force)
+			force="true"
+			;;
+		-*)
+			echo "_vm:: unknown option '${1}'" >&2
+			return 1
+			;;
+		*)
+			if [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
+				vmid="${1}"
+			else
+				echo "_vm:: unknown argument '${1}'" >&2
+				return 1
+			fi
+			;;
+		esac
+		shift
+	done
+
+	if [[ "${destroy}" == "true" && "${force}" == "true" ]]; then
+		echo "_vm:: cannot combine --destroy and --force" >&2
+		return 1
+	fi
+	require_vmid_and_load "_vm" "${vmid}" || return 1
+
+	if [[ "${destroy}" == "true" ]]; then
+		destroy_vm
+		return $?
+	fi
+	if [[ "${force}" == "true" ]]; then
+		echo "_vm:: --force; destroy configured VMID ${GUEST_VMID} first"
+		if ! destroy_vm; then
+			echo "_vm:: --force; destroy failed, refusing to provision" >&2
+			return 1
+		fi
+	fi
+	run_vm
+
+	return $?
+}
+
+_install() {
+	bootstrap_command "install.sh" jq ssh || return 1
+	DRY_RUN="false"
+	FORCE="false"
+	SELECTED_PROGRAMS=()
+	local vmid=""
+	local service
+
+	while [[ $# -gt 0 ]]; do
+		case "${1}" in
+		-h | --help)
+			usage
+			return 0
+			;;
+		-r | --dry-run)
+			DRY_RUN="true"
+			;;
+		--force)
+			FORCE="true"
+			;;
+		--*)
+			service="${1#--}"
+			if ! is_install_service "${service}"; then
+				echo "_install:: unknown service '${service}'; supported: ${SUPPORTED_INSTALL_SERVICES[*]}" >&2
+				return 1
+			fi
+			SELECTED_PROGRAMS+=("${service}")
+			;;
+		-*)
+			echo "_install:: unknown option '${1}'" >&2
+			return 1
+			;;
+		*)
+			if [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
+				vmid="${1}"
+			else
+				echo "_install:: unknown argument '${1}'" >&2
+				return 1
+			fi
+			;;
+		esac
+		shift
+	done
+
+	export FORCE
+	require_vmid_and_load "_install" "${vmid}" || return 1
+	run_install
+
+	return $?
+}
+
+_backup() {
+	bootstrap_command "backup.sh" jq rsync ssh date mktemp mkdir mv || return 1
+	DRY_RUN="false"
+	SELECTED_PATHS=()
+	local vmid=""
+
+	while [[ $# -gt 0 ]]; do
+		case "${1}" in
+		-h | --help)
+			usage
+			return 0
+			;;
+		-r | --dry-run)
+			DRY_RUN="true"
+			;;
+		--)
+			shift
+			SELECTED_PATHS+=("$@")
+			break
+			;;
+		-*)
+			echo "_backup:: unknown option '${1}'" >&2
+			return 1
+			;;
+		*)
+			if [[ -z "${vmid}" ]]; then
+				vmid="${1}"
+			else
+				SELECTED_PATHS+=("${1}")
+			fi
+			;;
+		esac
+		shift
+	done
+
+	require_vmid_and_load "_backup" "${vmid}" || return 1
+	if [[ -z "${BACKUPS_DIR:-}" ]]; then
+		BACKUPS_DIR="$(default_backups_dir)" || return 1
+	fi
+	validate_absolute_path "backups directory" "${BACKUPS_DIR}" || return 1
+	export BACKUPS_DIR
+	run_backup
+
+	return $?
+}
+
+_compose() {
+	bootstrap_command "compose.sh" jq ssh || return 1
+	local vmid="${1:-}"
+	local action="${2:-}"
+	local service="${3:-}"
+
+	if [[ $# -gt 3 ]]; then
+		echo "_compose:: too many arguments" >&2
+		return 1
+	fi
+	require_vmid_and_load "_compose" "${vmid}" || return 1
+	run_compose "${action}" "${service}"
+
+	return $?
+}
+
+main() {
+	load_repo || return 1
+	if [[ $# -eq 0 ]]; then
+		usage >&2
+		return 1
+	fi
+
+	local command="$1"
+	shift
+	case "${command}" in
+	-h | --help)
+		usage
+		;;
+	vm)
+		_vm "$@"
+		;;
+	install)
+		_install "$@"
+		;;
+	backup)
+		_backup "$@"
+		;;
+	compose)
+		_compose "$@"
+		;;
+	*)
+		echo "main:: unknown command '${command}'" >&2
+		usage >&2
+		return 1
+		;;
+	esac
+
+	return $?
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	set -euo pipefail
+	umask 077
+	main "$@"
+	exit $?
+fi

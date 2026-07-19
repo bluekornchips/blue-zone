@@ -1,0 +1,139 @@
+#!/usr/bin/env bats
+
+load ../../helpers.sh
+
+setup_file() {
+	_setup_cli
+
+	return 0
+}
+
+setup() {
+	_setup_ssh_keys_tmpdir
+	_setup_local_config
+	source "${REPO_ROOT}/scripts/lib/common.sh"
+	source "${REPO_ROOT}/scripts/lib/services.sh"
+	DRY_RUN="false"
+	export DRY_RUN
+
+	return 0
+}
+
+usage() {
+	printf 'usage mock\n'
+	return 0
+}
+
+@test "blue_zone_config_home:: follows XDG and explicit overrides" {
+	XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/xdg"
+	export XDG_CONFIG_HOME
+
+	run blue_zone_config_home
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"${XDG_CONFIG_HOME}/blue-zone"* ]]
+
+	BLUE_ZONE_CONFIG_HOME="${BATS_TEST_TMPDIR}/explicit"
+	export BLUE_ZONE_CONFIG_HOME
+	run blue_zone_config_home
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"${BLUE_ZONE_CONFIG_HOME}"* ]]
+}
+
+@test "blue_zone_state_home:: defaults below HOME" {
+	unset BLUE_ZONE_STATE_HOME XDG_STATE_HOME
+	HOME="${BATS_TEST_TMPDIR}/home"
+	export HOME
+
+	run blue_zone_state_home
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"${HOME}/.local/state/blue-zone"* ]]
+}
+
+@test "load_local_config:: exports validated guest facts" {
+	load_local_config 201
+	[[ "${GUEST_TYPE}" == "debian" ]]
+	[[ "${PVE_HOST}" == "test-pve" ]]
+	[[ "${GUEST_NAME}" == "test-guest" ]]
+	[[ "${GUEST_USER}" == "test-user" ]]
+	[[ "${GUEST_VMID}" == "201" ]]
+}
+
+@test "load_local_config:: rejects missing required fields" {
+	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","guest_user":""}\n' \
+		>"${LOCAL_CONFIG_FILE}"
+
+	run load_local_config 201
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"required"* ]]
+}
+
+@test "load_local_config:: rejects guest and template ID collision" {
+	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","guest_user":"test-user","template":201}\n' \
+		>"${LOCAL_CONFIG_FILE}"
+
+	run load_local_config 201
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"cannot equal"* ]]
+}
+
+@test "remote_ssh:: passes exact SSH option arguments" {
+	ssh() {
+		printf '<%s>\n' "$@"
+
+		return 0
+	}
+	export -f ssh
+
+	run remote_ssh "test-user" "test-guest" printf '%s' "two words"
+	[[ "${status}" -eq 0 ]]
+	local expected
+	expected="$(printf '<%s>\n' \
+		-i \
+		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
+		-o \
+		BatchMode=yes \
+		-o \
+		StrictHostKeyChecking=accept-new \
+		-o \
+		ConnectTimeout=5 \
+		-l \
+		test-user \
+		test-guest \
+		"printf %s two\\ words")"
+	[[ "${output}" == "${expected}" ]]
+}
+
+@test "reset_known_host:: missing entry is success" {
+	ssh-keygen() {
+		[[ "${1:-}" == "-F" ]] && return 1
+
+		return 99
+	}
+	export -f ssh-keygen
+
+	run reset_known_host "test-guest"
+	[[ "${status}" -eq 0 ]]
+}
+
+@test "services:: install list matches the on-disk service directories" {
+	run list_install_services
+	[[ "${status}" -eq 0 ]]
+	local supported
+	supported="$(printf '%s\n' "${lines[@]}" | LC_ALL=C sort)"
+
+	local on_disk
+	on_disk="$(cd "${REPO_ROOT}/config/service" && printf '%s\n' */ | sed 's:/$::' | LC_ALL=C sort)"
+	[[ "${on_disk}" == "${supported}" ]]
+}
+
+@test "services:: each supported service defines exactly its own Compose service" {
+	run list_install_services
+	[[ "${status}" -eq 0 ]]
+
+	local service
+	for service in "${lines[@]}"; do
+		run docker compose -f "${REPO_ROOT}/config/service/${service}/docker-compose.yaml" config --services
+		[[ "${status}" -eq 0 ]]
+		[[ "${output}" == "${service}" ]]
+	done
+}

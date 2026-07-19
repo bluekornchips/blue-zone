@@ -1,0 +1,100 @@
+mqtt:
+  enabled: false
+
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3
+
+go2rtc:
+  streams:
+    camera_1:
+      - "{FRIGATE_CAMERA_1_URL}"
+    camera_2:
+      - "{FRIGATE_CAMERA_2_URL}"
+
+record:
+  enabled: true
+  retain:
+    days: 7
+    mode: motion
+  alerts:
+    retain:
+      days: 30
+      mode: motion
+  detections:
+    retain:
+      days: 30
+      mode: motion
+
+snapshots:
+  enabled: true
+  retain:
+    default: 30
+
+objects:
+  track:
+    - person
+    - car
+    - motorcycle
+    - bicycle
+    - dog
+    - cat
+  filters:
+    person:
+      min_area: 5000
+      min_score: 0.5
+      threshold: 0.7
+    car:
+      min_area: 8000
+      min_score: 0.5
+      threshold: 0.7
+
+detect:
+  enabled: true
+  fps: 5
+  width: 1280
+  height: 720
+
+motion:
+  threshold: 30
+  contour_area: 10
+  improve_contrast: true
+
+cameras:
+  camera_1:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/camera_1
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: 1280
+      height: 720
+      fps: 5
+    snapshots:
+      enabled: true
+    record:
+      enabled: true
+  camera_2:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/camera_2
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: 1280
+      height: 720
+      fps: 5
+    snapshots:
+      enabled: true
+    record:
+      enabled: true

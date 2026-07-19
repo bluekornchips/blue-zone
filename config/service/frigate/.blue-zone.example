@@ -1,0 +1,3 @@
+# Copy this file outside the checkout and fill it there.
+export FRIGATE_CAMERA_1_URL=
+export FRIGATE_CAMERA_2_URL=

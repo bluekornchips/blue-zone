@@ -1,0 +1,13 @@
+{
+  "type": "debian",
+  "pve_host": "pve-node.example.test",
+  "name": "guest.example.test",
+  "guest_user": "blue-zone",
+  "storage": "local-lvm",
+  "template": 9000,
+  "memory_mb": 4096,
+  "cores": 2,
+  "data_disk": "",
+  "ip": "",
+  "gateway": ""
+}

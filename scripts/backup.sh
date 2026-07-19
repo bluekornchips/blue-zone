@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+#
+# Copy configured guest paths and selected local paths into a staged backup.
+#
+
+# Populated by the CLI before run_backup. Default empty for library consumers.
+SELECTED_PATHS=()
+
+list_config_paths() {
+	local target
+	target="$(backup_config_path)" || return 1
+
+	if [[ ! -f "${target}" ]]; then
+		echo "list_config_paths:: missing ${target}" >&2
+		return 1
+	fi
+	if ! jq -e 'type == "object" and (.paths | type == "array") and
+		all(.paths[]; type == "string")' "${target}" >/dev/null; then
+		echo "list_config_paths:: invalid backup path schema in ${target}" >&2
+		return 1
+	fi
+
+	local path
+	while IFS= read -r path; do
+		validate_backup_path "configured backup path" "${path}" || return 1
+		printf '%s\n' "${path}"
+	done < <(jq -r '.paths[]' "${target}")
+
+	return 0
+}
+
+validate_selected_paths() {
+	local path
+	for path in "${SELECTED_PATHS[@]}"; do
+		validate_backup_path "selected backup path" "${path}" || return 1
+		if [[ ! -e "${path}" ]]; then
+			echo "validate_selected_paths:: missing: ${path}" >&2
+			return 1
+		fi
+	done
+
+	return 0
+}
+
+require_contained_destination() {
+	local root="$1"
+	local destination="$2"
+
+	case "${destination}/" in
+	"${root}/"*)
+		return 0
+		;;
+	*)
+		echo "require_contained_destination:: destination escapes staging directory" >&2
+		return 1
+		;;
+	esac
+}
+
+pull_remote_path() {
+	local host="$1"
+	local remote_path="$2"
+	local staging_root="$3"
+	local remote_dir
+	remote_dir="$(dirname "${remote_path}")" || return 1
+	local destination="${staging_root}/remote/${host}${remote_dir}"
+
+	require_contained_destination "${staging_root}" "${destination}" || return 1
+	mkdir -p "${destination}" || return 1
+	echo "pull_remote_path:: ${host}:${remote_path} -> staged remote tree"
+	remote_rsync "${GUEST_USER}" "${host}:${remote_path}" "${destination}/"
+
+	return $?
+}
+
+copy_selected_path() {
+	local path="$1"
+	local staging_root="$2"
+	local local_dir
+	local_dir="$(dirname "${path}")" || return 1
+	local destination="${staging_root}/local${local_dir}"
+
+	require_contained_destination "${staging_root}" "${destination}" || return 1
+	mkdir -p "${destination}" || return 1
+	echo "copy_selected_path:: ${path} -> staged local tree"
+	rsync -a -- "${path}" "${destination}/"
+
+	return $?
+}
+
+write_backup_manifest() {
+	local manifest="$1"
+	local epoch="$2"
+	shift 2
+	local remote_count="$1"
+	shift
+	local remote_paths=("${@:1:${remote_count}}")
+	shift "${remote_count}"
+	local selected_paths=("$@")
+
+	local remote_json
+	remote_json="$(printf '%s\n' "${remote_paths[@]}" | jq -R -s 'split("\n")[:-1]')" || return 1
+	local local_json
+	local_json="$(printf '%s\n' "${selected_paths[@]}" | jq -R -s 'split("\n")[:-1]')" || return 1
+
+	jq -n \
+		--argjson epoch "${epoch}" \
+		--arg guest "${GUEST_NAME}" \
+		--argjson remote "${remote_json}" \
+		--argjson local "${local_json}" \
+		'{epoch: $epoch, guest: $guest, sources: {remote: $remote, local: $local}}' \
+		>"${manifest}"
+
+	return $?
+}
+
+cleanup_backup_stage() {
+	local directory="$1"
+
+	if [[ -d "${directory}" ]]; then
+		rm -rf -- "${directory}"
+	fi
+
+	return 0
+}
+
+run_backup() {
+	local config_paths=()
+
+	validate_selected_paths || return 1
+	local listed
+	listed="$(list_config_paths)" || return 1
+	local path
+	while IFS= read -r path; do
+		[[ -z "${path}" ]] && continue
+		config_paths+=("${path}")
+	done <<<"${listed}"
+
+	if [[ "${#config_paths[@]}" -eq 0 && "${#SELECTED_PATHS[@]}" -eq 0 ]]; then
+		echo "run_backup:: nothing to backup" >&2
+		return 1
+	fi
+	if dry_run_note "run_backup" "would write under ${BACKUPS_DIR}"; then
+		for path in "${config_paths[@]}"; do
+			echo "run_backup:: remote ${GUEST_NAME}:${path}"
+		done
+		for path in "${SELECTED_PATHS[@]}"; do
+			echo "run_backup:: local ${path}"
+		done
+		return 0
+	fi
+
+	umask 077
+	mkdir -p "${BACKUPS_DIR}" || return 1
+	local partial_dir
+	partial_dir="$(mktemp -d "${BACKUPS_DIR}/run.XXXXXX.partial")" || return 1
+	trap 'cleanup_backup_stage "${partial_dir}"' RETURN
+
+	for path in "${config_paths[@]}"; do
+		pull_remote_path "${GUEST_NAME}" "${path}" "${partial_dir}" || return 1
+	done
+	for path in "${SELECTED_PATHS[@]}"; do
+		copy_selected_path "${path}" "${partial_dir}" || return 1
+	done
+
+	local epoch
+	epoch="$(date +%s)" || return 1
+	write_backup_manifest \
+		"${partial_dir}/manifest.json" \
+		"${epoch}" \
+		"${#config_paths[@]}" \
+		"${config_paths[@]}" \
+		"${SELECTED_PATHS[@]}" || return 1
+
+	local run_dir="${BACKUPS_DIR}/${epoch}"
+	if [[ -e "${run_dir}" ]]; then
+		echo "run_backup:: destination already exists: ${run_dir}" >&2
+		return 1
+	fi
+	mv "${partial_dir}" "${run_dir}" || return 1
+	trap - RETURN
+	echo "run_backup:: wrote ${run_dir}"
+
+	return 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "backup.sh:: library, source it, do not execute it directly" >&2
+	exit 1
+fi

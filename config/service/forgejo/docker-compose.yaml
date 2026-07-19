@@ -1,0 +1,23 @@
+services:
+  forgejo:
+    image: "${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo@sha256:49b5cdd63e2eaab3e3484ffb21a3317e0b782633a2f29672ca295e2c001e6edf}"
+    platform: linux/amd64
+    container_name: forgejo
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+    restart: always
+    volumes:
+      - /opt/blue-zone/data/forgejo:/data
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "222:22"
+      - "3000:3000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O /dev/null --timeout=2 --tries=1 http://127.0.0.1:3000/api/healthz || exit 1
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

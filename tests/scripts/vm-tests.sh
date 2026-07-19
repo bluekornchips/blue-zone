@@ -1,0 +1,95 @@
+#!/usr/bin/env bats
+
+load ../helpers.sh
+load ../mocks.sh
+
+setup_file() {
+	_setup_file "vm.sh"
+
+	return 0
+}
+
+setup() {
+	_setup
+	_setup_ssh_keys_tmpdir
+	_setup_local_config
+	DRY_RUN="false"
+	GUEST_TYPE="debian"
+	PVE_HOST="test-pve"
+	GUEST_VMID="201"
+	GUEST_NAME="test-guest"
+	GUEST_USER="test-user"
+	GUEST_STORAGE="local-lvm"
+	GUEST_TEMPLATE="9000"
+	MEMORY_MB="4096"
+	CORES="2"
+	DATA_DISK=""
+	WAIT_SSH_SECONDS=2
+	WAIT_SSH_SLEEP=0
+	export DRY_RUN GUEST_TYPE PVE_HOST GUEST_VMID GUEST_NAME GUEST_USER
+	export GUEST_STORAGE GUEST_TEMPLATE MEMORY_MB CORES DATA_DISK
+	export WAIT_SSH_SECONDS WAIT_SSH_SLEEP
+	mock_ssh_keygen
+
+	return 0
+}
+
+_run_vm() {
+	run env \
+		REPO_ROOT="${REPO_ROOT}" \
+		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
+		LOCAL_CONFIG_DIR="${LOCAL_CONFIG_DIR}" \
+		"${ENTRY}" vm 201 "$@"
+
+	return 0
+}
+
+@test "remote_provision_cmd:: passes required environment without local sudo" {
+	KVM=0
+	STATIC_IP="203.0.113.13/24"
+	GATEWAY="203.0.113.1"
+	export KVM STATIC_IP GATEWAY
+
+	run remote_provision_cmd c2NyaXB0 201 test-guest AAAA 9000 local-lvm
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"base64 -d"* ]]
+	[[ "${output}" == *"CIUSER=test-user"* ]]
+	[[ "${output}" == *"STATIC_IP=203.0.113.13/24"* ]]
+	[[ "${output}" != *"sudo"* ]]
+}
+
+@test "wait_guest_ssh:: succeeds after a working probe" {
+	mock_ssh
+
+	run wait_guest_ssh 203.0.113.50
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"ready after"* ]]
+}
+
+@test "run_vm:: extracts a valid guest address and checks SSH" {
+	write_mock_ssh_keys
+	mock_ssh_provision 203.0.113.50
+
+	run run_vm
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"managed guest is ready"* ]]
+}
+
+@test "blue-zone vm:: destroy accepts only the configured VMID" {
+	_run_vm --destroy 202 --dry-run
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unknown argument"* ]]
+}
+
+@test "blue-zone vm:: destroy dry-run shows safety checks" {
+	_run_vm --destroy --dry-run
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"verify marker, name, and non-template"* ]]
+}
+
+@test "blue-zone vm:: force dry-run destroys then provisions" {
+	_run_vm --force --dry-run
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"destroy_vm:: dry-run"* ]]
+	[[ "${output}" == *"run_vm:: dry-run"* ]]
+}

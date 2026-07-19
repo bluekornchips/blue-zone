@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+#
+# Input validation helpers.
+#
+
+VMID_MIN=100
+VMID_MAX=999999999
+
+is_decimal_integer() {
+	local value="$1"
+
+	[[ "${value}" =~ ^(0|[1-9][0-9]*)$ ]]
+
+	return $?
+}
+
+validate_vmid() {
+	local vmid="$1"
+
+	if [[ ! "${vmid}" =~ ^[1-9][0-9]*$ ]]; then
+		echo "validate_vmid:: invalid VMID '${vmid}'" >&2
+		return 1
+	fi
+	if [[ "${#vmid}" -gt "${#VMID_MAX}" ]]; then
+		echo "validate_vmid:: VMID ${vmid} out of range ${VMID_MIN}-${VMID_MAX}" >&2
+		return 1
+	fi
+	local decimal=$((10#${vmid}))
+	if ((decimal < VMID_MIN || decimal > VMID_MAX)); then
+		echo "validate_vmid:: VMID ${vmid} out of range ${VMID_MIN}-${VMID_MAX}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_linux_username() {
+	local name="$1"
+
+	if [[ ! "${name}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+		echo "validate_linux_username:: invalid username '${name}'" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_ssh_alias() {
+	local alias="$1"
+
+	if [[ ! "${alias}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$ ]]; then
+		echo "validate_ssh_alias:: invalid SSH alias '${alias}'" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_provisioner_type() {
+	local type="$1"
+
+	if [[ ! "${type}" =~ ^[a-z][a-z0-9_-]*$ ]]; then
+		echo "validate_provisioner_type:: invalid type '${type}'" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_storage_name() {
+	local storage="$1"
+
+	if [[ ! "${storage}" =~ ^[A-Za-z][A-Za-z0-9._-]{0,63}$ ]]; then
+		echo "validate_storage_name:: invalid storage name '${storage}'" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_ipv4() {
+	local ip="$1"
+
+	if [[ ! "${ip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		echo "validate_ipv4:: invalid address '${ip}'" >&2
+		return 1
+	fi
+
+	local first
+	local second
+	local third
+	local fourth
+	IFS=. read -r first second third fourth <<<"${ip}"
+	local octet
+	for octet in "${first}" "${second}" "${third}" "${fourth}"; do
+		if ! is_decimal_integer "${octet}"; then
+			echo "validate_ipv4:: invalid address '${ip}'" >&2
+			return 1
+		fi
+		local decimal=$((10#${octet}))
+		if ((decimal > 255)); then
+			echo "validate_ipv4:: invalid address '${ip}'" >&2
+			return 1
+		fi
+	done
+
+	return 0
+}
+
+validate_cidr() {
+	local cidr="$1"
+	local ip="${cidr%%/*}"
+	local prefix="${cidr##*/}"
+
+	if [[ "${ip}" == "${cidr}" || -z "${prefix}" || "${ip}" == *"/"* ]]; then
+		echo "validate_cidr:: expected CIDR, got '${cidr}'" >&2
+		return 1
+	fi
+	validate_ipv4 "${ip}" || return 1
+	if ! is_decimal_integer "${prefix}"; then
+		echo "validate_cidr:: invalid prefix in '${cidr}'" >&2
+		return 1
+	fi
+	if [[ "${#prefix}" -gt 2 ]]; then
+		echo "validate_cidr:: invalid prefix in '${cidr}'" >&2
+		return 1
+	fi
+	local decimal=$((10#${prefix}))
+	if ((decimal > 32)); then
+		echo "validate_cidr:: invalid prefix in '${cidr}'" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_positive_int() {
+	local label="$1"
+	local value="$2"
+	local min="$3"
+	local max="$4"
+
+	if ! is_decimal_integer "${value}"; then
+		echo "validate_positive_int:: ${label} must be a base-10 integer without leading zeros" >&2
+		return 1
+	fi
+	if [[ "${#value}" -gt "${#max}" ]]; then
+		echo "validate_positive_int:: ${label} ${value} out of range ${min}-${max}" >&2
+		return 1
+	fi
+	local decimal=$((10#${value}))
+	if ((decimal < min || decimal > max)); then
+		echo "validate_positive_int:: ${label} ${value} out of range ${min}-${max}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_absolute_path() {
+	local label="$1"
+	local path="$2"
+
+	if [[ -z "${path}" || "${path}" != /* ]]; then
+		echo "validate_absolute_path:: ${label} must be an absolute path" >&2
+		return 1
+	fi
+	if [[ "${path}" =~ [[:cntrl:]] ]]; then
+		echo "validate_absolute_path:: ${label} contains a control character" >&2
+		return 1
+	fi
+	if [[ "/${path#/}/" == *"/../"* ]]; then
+		echo "validate_absolute_path:: ${label} contains a parent path component" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_data_disk_path() {
+	local path="$1"
+
+	if [[ -z "${path}" ]]; then
+		return 0
+	fi
+	validate_absolute_path "data_disk" "${path}" || return 1
+	if [[ "${path}" == *","* ]]; then
+		echo "validate_data_disk_path:: data_disk must not contain a comma" >&2
+		return 1
+	fi
+	if [[ ! "${path}" =~ ^/dev/[A-Za-z0-9._/+:-]+$ ]]; then
+		echo "validate_data_disk_path:: data_disk must name a device under /dev" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_backup_path() {
+	local label="$1"
+	local path="$2"
+
+	validate_absolute_path "${label}" "${path}" || return 1
+	if [[ ! "${path}" =~ ^/[A-Za-z0-9._/+@=-]+$ ]]; then
+		echo "validate_backup_path:: ${label} contains unsafe characters" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "validate.sh:: library, source it, do not execute it directly" >&2
+	exit 1
+fi
