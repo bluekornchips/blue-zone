@@ -10,7 +10,7 @@ setup_file() {
 }
 
 setup() {
-	DESTROY="${REPO_ROOT}/scripts/vm/destroy.sh"
+	DESTROY="${REPO_ROOT}/scripts/guests/destroy.sh"
 	_setup_fake_root
 	CONF_DIR="${FAKE_ROOT}/qemu"
 	SNIPPETS_DIR="${FAKE_ROOT}/snippets"

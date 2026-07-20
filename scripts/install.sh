@@ -388,16 +388,16 @@ copy_file() {
 	return $?
 }
 
-# Push every local file below <blue-zone home>/vm/<vmid>/<name>/ onto the
+# Push every local file below <blue-zone home>/guests/<vmid>/<name>/ onto the
 # guest at the matching relative path below /opt/blue-zone/data/<name>/.
 # Uses the same journaled publisher as tracked assets so mid-run failure
 # can restore earlier override destinations.
 copy_local_overrides() {
 	local name="$1"
 	local vmid="$2"
-	local vm_root
-	vm_root="$(vm_dir "${vmid}")" || return 1
-	local local_dir="${vm_root}/${name}"
+	local guest_root
+	guest_root="$(guest_dir "${vmid}")" || return 1
+	local local_dir="${guest_root}/${name}"
 
 	if [[ ! -d "${local_dir}" ]]; then
 		return 0
@@ -408,6 +408,37 @@ copy_local_overrides() {
 		relative="${file#"${local_dir}"/}"
 		copy_file "${file}" "/opt/blue-zone/data/${name}/${relative}" || return 1
 	done < <(find "${local_dir}" -type f -print0 | LC_ALL=C sort -z)
+
+	return 0
+}
+
+# Ensure secrets.env exists for compose env_file services.
+# Local overrides are pushed by copy_local_overrides; otherwise write empty.
+ensure_service_secrets_env() {
+	local name="$1"
+	local dest="/opt/blue-zone/data/${name}/secrets.env"
+
+	case "${name}" in
+	frigate | tailscale) ;;
+	*)
+		return 0
+		;;
+	esac
+
+	if dry_run_note "ensure_service_secrets_env" "would ensure ${dest}"; then
+		return 0
+	fi
+
+	if guest_ssh test -f "${dest}"; then
+		return 0
+	fi
+
+	echo "ensure_service_secrets_env:: create empty ${GUEST_NAME}:${dest}"
+	if ! printf '' | guest_ssh_stdin tee "${dest}" >/dev/null; then
+		echo "ensure_service_secrets_env:: failed to create ${dest}" >&2
+		return 1
+	fi
+	guest_ssh chmod 0600 "${dest}" || return 1
 
 	return 0
 }
@@ -522,7 +553,8 @@ dry_run_prepare_program() {
 		copy_file "${INSTALL_ROW_SOURCE}" "${INSTALL_ROW_DESTINATION}" || return 1
 	done < <(service_install_files "${name}")
 
-	copy_local_overrides "${name}" "${GUEST_VMID}"
+	copy_local_overrides "${name}" "${GUEST_VMID}" || return 1
+	ensure_service_secrets_env "${name}"
 
 	return $?
 }
@@ -559,6 +591,11 @@ run_install() {
 	local service
 	for service in "${SELECTED_PROGRAMS[@]}"; do
 		if ! copy_local_overrides "${service}" "${GUEST_VMID}"; then
+			rollback_install_publishes
+			remove_install_stage
+			return 1
+		fi
+		if ! ensure_service_secrets_env "${service}"; then
 			rollback_install_publishes
 			remove_install_stage
 			return 1

@@ -5,17 +5,19 @@
 
 usage() {
 	cat <<EOF
-Usage: $(basename "$0") <command> <vmid> [options]
+Usage: $(basename "$0") <command> [args]
 
 Commands:
-  vm <vmid> [--destroy|--force] [-r|--dry-run]
+  guest <vmid> [--destroy|--force] [-r|--dry-run]
   install <vmid> [--forgejo] [--frigate] [--tailscale] [--force] [-r|--dry-run]
   backup <vmid> [-r|--dry-run] [PATH...]
   compose <vmid> create|destroy|start|stop|restart [service]
   compose <vmid> logs <service>
+  proxmox setup <pve_host> [-r|--dry-run]
 
-VM config is read from ~/blue-zone/vm/<vmid>/config.json.
-Use config/vm.json.example and config/backup.json.example as templates.
+Guest config is read from ~/.blue-zone/guests/<vmid>/guest.json.
+Proxmox node config is read from ~/.blue-zone/proxmox/.
+Copy config/example/ into ~/.blue-zone and edit.
 
 Global:
   -h, --help    Show this help
@@ -72,8 +74,8 @@ bootstrap_command() {
 	return $?
 }
 
-_vm() {
-	bootstrap_command "vm.sh" jq ssh base64 ssh-keygen tee mktemp || return 1
+_guest() {
+	bootstrap_command "guest.sh" jq ssh base64 ssh-keygen tee mktemp || return 1
 	DRY_RUN="false"
 	local destroy="false"
 	local force="false"
@@ -95,14 +97,14 @@ _vm() {
 			force="true"
 			;;
 		-*)
-			echo "_vm:: unknown option '${1}'" >&2
+			echo "_guest:: unknown option '${1}'" >&2
 			return 1
 			;;
 		*)
 			if [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
 				vmid="${1}"
 			else
-				echo "_vm:: unknown argument '${1}'" >&2
+				echo "_guest:: unknown argument '${1}'" >&2
 				return 1
 			fi
 			;;
@@ -111,23 +113,23 @@ _vm() {
 	done
 
 	if [[ "${destroy}" == "true" && "${force}" == "true" ]]; then
-		echo "_vm:: cannot combine --destroy and --force" >&2
+		echo "_guest:: cannot combine --destroy and --force" >&2
 		return 1
 	fi
-	require_vmid_and_load "_vm" "${vmid}" || return 1
+	require_guest_and_load "_guest" "${vmid}" || return 1
 
 	if [[ "${destroy}" == "true" ]]; then
-		destroy_vm
+		destroy_guest
 		return $?
 	fi
 	if [[ "${force}" == "true" ]]; then
-		echo "_vm:: --force; destroy configured VMID ${GUEST_VMID} first"
-		if ! destroy_vm; then
-			echo "_vm:: --force; destroy failed, refusing to provision" >&2
+		echo "_guest:: --force; destroy configured VMID ${GUEST_VMID} first"
+		if ! destroy_guest; then
+			echo "_guest:: --force; destroy failed, refusing to provision" >&2
 			return 1
 		fi
 	fi
-	run_vm
+	run_guest
 
 	return $?
 }
@@ -177,7 +179,7 @@ _install() {
 	done
 
 	export FORCE
-	require_vmid_and_load "_install" "${vmid}" || return 1
+	require_guest_and_load "_install" "${vmid}" || return 1
 	run_install
 
 	return $?
@@ -218,7 +220,7 @@ _backup() {
 		shift
 	done
 
-	require_vmid_and_load "_backup" "${vmid}" || return 1
+	require_guest_and_load "_backup" "${vmid}" || return 1
 	if [[ -z "${BACKUPS_DIR:-}" ]]; then
 		BACKUPS_DIR="$(default_backups_dir)" || return 1
 	fi
@@ -239,10 +241,31 @@ _compose() {
 		echo "_compose:: too many arguments" >&2
 		return 1
 	fi
-	require_vmid_and_load "_compose" "${vmid}" || return 1
+	require_guest_and_load "_compose" "${vmid}" || return 1
 	run_compose "${action}" "${service}"
 
 	return $?
+}
+
+_proxmox() {
+	bootstrap_command "proxmox.sh" jq ssh || return 1
+	local action="${1:-}"
+	shift || true
+
+	case "${action}" in
+	-h | --help | "")
+		usage
+		return 0
+		;;
+	setup)
+		proxmox_setup "$@"
+		return $?
+		;;
+	*)
+		echo "_proxmox:: unknown action '${action}'" >&2
+		return 1
+		;;
+	esac
 }
 
 main() {
@@ -258,8 +281,8 @@ main() {
 	-h | --help)
 		usage
 		;;
-	vm)
-		_vm "$@"
+	guest)
+		_guest "$@"
 		;;
 	install)
 		_install "$@"
@@ -269,6 +292,9 @@ main() {
 		;;
 	compose)
 		_compose "$@"
+		;;
+	proxmox)
+		_proxmox "$@"
 		;;
 	*)
 		echo "main:: unknown command '${command}'" >&2

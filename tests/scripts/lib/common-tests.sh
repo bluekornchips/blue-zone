@@ -24,14 +24,14 @@ usage() {
 	return 0
 }
 
-@test "blue_zone_home:: defaults under HOME/blue-zone and honors overrides" {
-	unset BLUE_ZONE_HOME LOCAL_CONFIG_DIR
+@test "blue_zone_home:: defaults under HOME/.blue-zone and honors overrides" {
+	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
 	run blue_zone_home
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/blue-zone" ]]
+	[[ "${output}" == "${HOME}/.blue-zone" ]]
 
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/explicit-home"
 	export BLUE_ZONE_HOME
@@ -40,27 +40,27 @@ usage() {
 	[[ "${output}" == "${BLUE_ZONE_HOME}" ]]
 }
 
-@test "default_backups_dir:: defaults under ~/blue-zone/backups" {
-	unset BLUE_ZONE_HOME LOCAL_CONFIG_DIR
+@test "default_backups_dir:: defaults under ~/.blue-zone/backups" {
+	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
 	run default_backups_dir
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/blue-zone/backups" ]]
+	[[ "${output}" == "${HOME}/.blue-zone/backups" ]]
 }
 
-@test "blue_zone_ssh_keys_home:: defaults under ~/blue-zone/ssh" {
+@test "blue_zone_ssh_keys_home:: defaults under ~/.blue-zone/ssh" {
 	local home="${BATS_TEST_TMPDIR}/home"
 	local custom_keys="${BATS_TEST_TMPDIR}/custom-keys"
 
-	run env -u SSH_KEYS_DIR -u BLUE_ZONE_HOME -u LOCAL_CONFIG_DIR \
+	run env -u SSH_KEYS_DIR -u BLUE_ZONE_HOME \
 		HOME="${home}" bash -c '
 		source "'"${REPO_ROOT}"'/scripts/lib/common.sh"
 		blue_zone_ssh_keys_home
 	'
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${home}/blue-zone/ssh" ]]
+	[[ "${output}" == "${home}/.blue-zone/ssh" ]]
 
 	run env SSH_KEYS_DIR="${custom_keys}" HOME="${home}" bash -c '
 		source "'"${REPO_ROOT}"'/scripts/lib/common.sh"
@@ -70,18 +70,18 @@ usage() {
 	[[ "${output}" == "${custom_keys}" ]]
 }
 
-@test "vm_config_path:: uses vm/<vmid>/config.json under blue-zone home" {
-	unset BLUE_ZONE_HOME LOCAL_CONFIG_DIR
+@test "guest_config_path:: uses guests/<vmid>/guest.json under blue-zone home" {
+	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
-	run vm_config_path 100
+	run guest_config_path 100
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/blue-zone/vm/100/config.json" ]]
+	[[ "${output}" == "${HOME}/.blue-zone/guests/100/guest.json" ]]
 }
 
-@test "load_local_config:: exports validated guest facts" {
-	load_local_config 100
+@test "load_guest_config:: exports validated guest facts" {
+	load_guest_config 100
 	[[ "${GUEST_TYPE}" == "debian" ]]
 	[[ "${PVE_HOST}" == "test-pve" ]]
 	[[ "${GUEST_NAME}" == "test-guest" ]]
@@ -89,25 +89,25 @@ usage() {
 	[[ "${GUEST_VMID}" == "100" ]]
 }
 
-@test "load_local_config:: rejects missing required fields" {
+@test "load_guest_config:: rejects missing required fields" {
 	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","guest_user":""}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
-	run load_local_config 100
+	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"required"* ]]
 }
 
-@test "load_local_config:: rejects guest and template ID collision" {
+@test "load_guest_config:: rejects guest and template ID collision" {
 	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","guest_user":"test-user","template":100}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
-	run load_local_config 100
+	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"cannot equal"* ]]
 }
 
-@test "load_local_config:: rejects SSH aliases without HostName" {
+@test "load_guest_config:: rejects SSH aliases without HostName" {
 	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
 Host bare-alias
   User root
@@ -115,7 +115,7 @@ EOF
 	printf '{"type":"debian","pve_host":"bare-alias","name":"test-guest","guest_user":"test-user"}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
-	run load_local_config 100
+	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"HostName"* ]]
 }

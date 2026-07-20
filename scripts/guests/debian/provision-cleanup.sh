@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Ordered cleanup journal for provision rollback.
-# Compatible with Bash 3.2; LIFO undo of resources created this run.
+# LIFO undo of resources created this run.
 #
 
 # Globals such as VMID and IMAGE_FILE come from the bundled provision entry.

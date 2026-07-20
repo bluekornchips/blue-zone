@@ -1,0 +1,21 @@
+{
+  "smtp": {
+    "name": "blue-zone-smtp",
+    "server": "smtp.example.test",
+    "port": 587,
+    "mode": "starttls",
+    "from_address": "proxmox@example.test",
+    "mailto": "alerts@example.test"
+  },
+  "matcher": {
+    "name": "blue-zone-alerts",
+    "match_severity": ["error", "warning"],
+    "match_field": [
+      "exact:type=storage",
+      "exact:type=replication",
+      "exact:type=fencing",
+      "exact:type=package-updates",
+      "exact:type=system-mail"
+    ]
+  }
+}

@@ -18,9 +18,10 @@ setup() {
 	_setup_fake_root
 	DRY_RUN="false"
 	SELECTED_PATHS=()
+	GUEST_VMID="100"
 	GUEST_NAME="test-guest"
 	GUEST_USER="test-user"
-	export DRY_RUN GUEST_NAME GUEST_USER
+	export DRY_RUN GUEST_VMID GUEST_NAME GUEST_USER
 
 	return 0
 }
@@ -34,7 +35,7 @@ setup() {
 }
 
 @test "list_config_paths:: rejects parent traversal" {
-	cat >"${TARGETS_DIR}/backup.json" <<'EOF'
+	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
 {"paths":["/opt/blue-zone/../etc"]}
 EOF
 

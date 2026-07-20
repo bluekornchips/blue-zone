@@ -10,7 +10,7 @@ setup_file() {
 }
 
 setup() {
-	PROVISION_DIR="${REPO_ROOT}/scripts/vm/debian"
+	PROVISION_DIR="${REPO_ROOT}/scripts/guests/debian"
 	_setup_fake_root
 	IMAGE_DIR="${FAKE_ROOT}/images"
 	SOURCE_IMAGE_FILE="${IMAGE_DIR}/source.qcow2"
@@ -69,11 +69,18 @@ EOF
 #cloud-config
 packages:
   - qemu-guest-agent
+  - sudo
 write_files:
   - path: /etc/ssh/sshd_config.d/99-blue-zone.conf
     content: |
       PermitRootLogin no
+      PasswordAuthentication no
+  - path: /etc/sudoers.d/99-blue-zone
+    permissions: "0440"
+    content: |
+      test-user ALL=(ALL) NOPASSWD:ALL
 runcmd:
+  - passwd -l root
   - systemctl enable --now qemu-guest-agent
   - systemctl restart ssh
 EOF
@@ -133,6 +140,16 @@ _run_provision() {
 	_assert_fake_call "qm <set> <100> <--onboot> <1>"
 	_assert_fake_call "qm <set> <100> <--ipconfig0> <ip=dhcp>"
 	[[ "${output}" == *"GUEST_IP=203.0.113.50"* ]]
+}
+
+@test "provision.sh:: vendor snippet locks root and grants passwordless sudo" {
+	_run_provision
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
+	grep -Fq -- 'PermitRootLogin no' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- 'PasswordAuthentication no' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- 'test-user ALL=(ALL) NOPASSWD:ALL' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- 'passwd -l root' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 }
 
 @test "provision.sh:: removes stale vendor snippet when guest is absent" {

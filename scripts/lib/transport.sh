@@ -12,7 +12,7 @@
 # - 0 when a path is resolved
 # - 1 when HOME is missing or the path is invalid
 # Shared managed guest keys live under <blue-zone home>/ssh/.
-# Put a key under vm/<vmid>/ssh/ only when that key is for one guest, then
+# Put a key under guests/<vmid>/ssh/ only when that key is for one guest, then
 # point OpenSSH IdentityFile there or set SSH_KEYS_DIR for that run.
 blue_zone_ssh_keys_home() {
 	local keys_dir

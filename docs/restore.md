@@ -8,7 +8,7 @@ service data before relying on it.
 Each completed run is below:
 
 ```text
-~/blue-zone/backups/<epoch>/
+~/.blue-zone/backups/<epoch>/
 ```
 
 Set `BLUE_ZONE_HOME` or `BACKUPS_DIR` to replace that path.
@@ -27,7 +27,7 @@ Staging directories ending in `.partial` are incomplete and must not be used.
 
 ```bash
 epoch="${BACKUP_EPOCH:?set BACKUP_EPOCH to the backup epoch}"
-backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/blue-zone}/backups}/${epoch}"
+backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.blue-zone}/backups}/${epoch}"
 jq . "${backup_run}/manifest.json"
 ```
 
@@ -85,4 +85,4 @@ does not replace Proxmox backups, database-native exports, encrypted off-site
 copies, or retention policy.
 
 The optional data disk is never formatted or copied as a raw device by
-blue-zone. Only paths named in `backup.json` are copied.
+blue-zone. Only paths named in `backup-paths.json` are copied.

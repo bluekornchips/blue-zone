@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
 # Provision and destroy managed Proxmox guests.
+# Owns ~/.blue-zone/guests/<vmid>/ on the workstation.
 #
 
 remote_run_script_cmd() {
@@ -107,20 +108,20 @@ wait_cloud_init() {
 	return 0
 }
 
-run_vm() {
-	local provision="${REPO_ROOT}/scripts/vm/${GUEST_TYPE}/provision.sh"
+run_guest() {
+	local provision="${REPO_ROOT}/scripts/guests/${GUEST_TYPE}/provision.sh"
 
 	if [[ ! -f "${provision}" ]]; then
-		echo "run_vm:: unsupported provisioner type '${GUEST_TYPE}'" >&2
+		echo "run_guest:: unsupported provisioner type '${GUEST_TYPE}'" >&2
 		return 1
 	fi
 	ensure_ssh_key || return 1
 
-	if dry_run_note "run_vm" "would provision managed VMID ${GUEST_VMID} on ${PVE_HOST}"; then
-		echo "run_vm:: dry-run; template ${GUEST_TEMPLATE}, guest ${GUEST_NAME}"
-		echo "run_vm:: dry-run; memory ${MEMORY_MB} MB, cores ${CORES}"
+	if dry_run_note "run_guest" "would provision managed VMID ${GUEST_VMID} on ${PVE_HOST}"; then
+		echo "run_guest:: dry-run; template ${GUEST_TEMPLATE}, guest ${GUEST_NAME}"
+		echo "run_guest:: dry-run; memory ${MEMORY_MB} MB, cores ${CORES}"
 		if [[ -n "${DATA_DISK}" ]]; then
-			echo "run_vm:: dry-run; would attach ${DATA_DISK} without formatting it"
+			echo "run_guest:: dry-run; would attach ${DATA_DISK} without formatting it"
 		fi
 		return 0
 	fi
@@ -129,7 +130,7 @@ run_vm() {
 	key="$(ssh_key_path)" || return 1
 	local public_key="${key}.pub"
 	if [[ ! -f "${public_key}" ]]; then
-		echo "run_vm:: missing ${public_key}" >&2
+		echo "run_guest:: missing ${public_key}" >&2
 		return 1
 	fi
 
@@ -139,10 +140,10 @@ run_vm() {
 	provision_bundle="$(bundle_files_to_temp \
 		"${REPO_ROOT}/config/default-values.sh" \
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
-		"${REPO_ROOT}/scripts/vm/debian/provision-cleanup.sh" \
-		"${REPO_ROOT}/scripts/vm/debian/provision-preflight.sh" \
-		"${REPO_ROOT}/scripts/vm/debian/provision-image-template.sh" \
-		"${REPO_ROOT}/scripts/vm/debian/provision-guest.sh" \
+		"${REPO_ROOT}/scripts/guests/debian/provision-cleanup.sh" \
+		"${REPO_ROOT}/scripts/guests/debian/provision-preflight.sh" \
+		"${REPO_ROOT}/scripts/guests/debian/provision-image-template.sh" \
+		"${REPO_ROOT}/scripts/guests/debian/provision-guest.sh" \
 		"${provision}")" || return 1
 	local script_base64
 	script_base64="$(base64_encode_file "${provision_bundle}")" || {
@@ -159,26 +160,26 @@ run_vm() {
 		"${GUEST_TEMPLATE}" \
 		"${GUEST_STORAGE}")" || return 1
 
-	echo "run_vm:: provision VMID ${GUEST_VMID} on ${PVE_HOST}"
+	echo "run_guest:: provision VMID ${GUEST_VMID} on ${PVE_HOST}"
 	if ! pve_ssh "${remote_command}"; then
-		echo "run_vm:: remote provision failed" >&2
+		echo "run_guest:: remote provision failed" >&2
 		return 1
 	fi
 
-	echo "run_vm:: provision finished for SSH alias ${GUEST_NAME}"
+	echo "run_guest:: provision finished for SSH alias ${GUEST_NAME}"
 	reset_guest_known_hosts "${GUEST_NAME}" || return 1
 	wait_guest_ssh "${GUEST_NAME}" || return 1
 	wait_cloud_init "${GUEST_NAME}" || return 1
-	echo "run_vm:: managed guest is ready as SSH alias ${GUEST_NAME}"
+	echo "run_guest:: managed guest is ready as SSH alias ${GUEST_NAME}"
 
 	return 0
 }
 
-destroy_vm() {
+destroy_guest() {
 	local detach="false"
 	[[ -n "${DATA_DISK:-}" ]] && detach="true"
 
-	if dry_run_note "destroy_vm" \
+	if dry_run_note "destroy_guest" \
 		"would verify marker, name, and non-template status before destroying configured VMID ${GUEST_VMID}"; then
 		return 0
 	fi
@@ -186,7 +187,7 @@ destroy_vm() {
 	local destroy_bundle
 	destroy_bundle="$(bundle_files_to_temp \
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
-		"${REPO_ROOT}/scripts/vm/destroy.sh")" || return 1
+		"${REPO_ROOT}/scripts/guests/destroy.sh")" || return 1
 	local script_base64
 	script_base64="$(base64_encode_file "${destroy_bundle}")" || {
 		rm -f "${destroy_bundle}"
@@ -199,18 +200,18 @@ destroy_vm() {
 		"${GUEST_VMID}" \
 		"${GUEST_NAME}" \
 		"${detach}")" || return 1
-	echo "destroy_vm:: verify and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
+	echo "destroy_guest:: verify and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
 	if ! pve_ssh "${remote_command}"; then
-		echo "destroy_vm:: remote safety gate or destroy failed" >&2
+		echo "destroy_guest:: remote safety gate or destroy failed" >&2
 		return 1
 	fi
 	reset_guest_known_hosts "${GUEST_NAME}" || return 1
-	echo "destroy_vm:: configured guest absent or destroyed"
+	echo "destroy_guest:: configured guest absent or destroyed"
 
 	return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	echo "vm.sh:: library, source it, do not execute it directly" >&2
+	echo "guest.sh:: library, source it, do not execute it directly" >&2
 	exit 1
 fi

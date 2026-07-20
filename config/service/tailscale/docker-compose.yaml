@@ -5,10 +5,13 @@ services:
     container_name: tailscale
     restart: unless-stopped
     network_mode: host
+    env_file:
+      - secrets.env
     environment:
       TS_AUTH_ONCE: "true"
       TS_STATE_DIR: /var/lib/tailscale
       TS_USERSPACE: "false"
+      TS_AUTHKEY: "${TS_AUTHKEY:-}"
       TS_EXTRA_ARGS: "${TS_EXTRA_ARGS:-}"
       TS_ENABLE_HEALTH_CHECK: "true"
       TS_LOCAL_ADDR_PORT: "127.0.0.1:9002"

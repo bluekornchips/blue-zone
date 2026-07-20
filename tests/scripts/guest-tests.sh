@@ -4,7 +4,7 @@ load ../helpers.sh
 load ../mocks.sh
 
 setup_file() {
-	_setup_file "vm.sh"
+	_setup_file "guest.sh"
 
 	return 0
 }
@@ -35,8 +35,8 @@ setup() {
 	return 0
 }
 
-_run_vm() {
-	_run_entry vm 100 "$@"
+_run_guest() {
+	_run_entry guest 100 "$@"
 
 	return 0
 }
@@ -107,11 +107,11 @@ EOF
 	[[ "${status}" -eq 0 ]]
 }
 
-@test "run_vm:: provisions over PVE SSH and waits for guest SSH" {
+@test "run_guest:: provisions over PVE SSH and waits for guest SSH" {
 	write_mock_ssh_keys
 	_install_ssh
 
-	run run_vm
+	run run_guest
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"provision finished for SSH alias test-guest"* ]]
 	[[ "${output}" == *"wait_guest_ssh"* ]]
@@ -119,21 +119,21 @@ EOF
 	[[ "${output}" == *"managed guest is ready as SSH alias test-guest"* ]]
 }
 
-@test "blue-zone vm:: destroy accepts only the configured VMID" {
-	_run_vm --destroy 202 --dry-run
+@test "blue-zone guest:: destroy accepts only the configured VMID" {
+	_run_guest --destroy 202 --dry-run
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unknown argument"* ]]
 }
 
-@test "blue-zone vm:: destroy dry-run shows safety checks" {
-	_run_vm --destroy --dry-run
+@test "blue-zone guest:: destroy dry-run shows safety checks" {
+	_run_guest --destroy --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"verify marker, name, and non-template"* ]]
 }
 
-@test "blue-zone vm:: force dry-run destroys then provisions" {
-	_run_vm --force --dry-run
+@test "blue-zone guest:: force dry-run destroys then provisions" {
+	_run_guest --force --dry-run
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"destroy_vm:: dry-run"* ]]
-	[[ "${output}" == *"run_vm:: dry-run"* ]]
+	[[ "${output}" == *"destroy_guest:: dry-run"* ]]
+	[[ "${output}" == *"run_guest:: dry-run"* ]]
 }

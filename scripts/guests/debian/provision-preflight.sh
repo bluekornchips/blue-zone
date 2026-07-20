@@ -174,10 +174,16 @@ render_vendor_snippet() {
 #cloud-config
 packages:
   - qemu-guest-agent
+  - sudo
 write_files:
   - path: /etc/ssh/sshd_config.d/99-blue-zone.conf
     content: |
       PermitRootLogin no
+      PasswordAuthentication no
+  - path: /etc/sudoers.d/99-blue-zone
+    permissions: "0440"
+    content: |
+      ${CIUSER} ALL=(ALL) NOPASSWD:ALL
 EOF
 	if [[ -n "${DATA_DISK_UUID}" ]]; then
 		cat <<EOF
@@ -187,6 +193,7 @@ EOF
 	fi
 	cat <<EOF
 runcmd:
+  - passwd -l root
   - systemctl enable --now qemu-guest-agent
   - systemctl restart ssh
 EOF

@@ -17,10 +17,11 @@ setup_file() {
 @test "blue-zone:: help lists all commands" {
 	run "${ENTRY}" --help
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"vm"* ]]
+	[[ "${output}" == *"guest"* ]]
 	[[ "${output}" == *"install"* ]]
 	[[ "${output}" == *"backup"* ]]
 	[[ "${output}" == *"compose"* ]]
+	[[ "${output}" == *"proxmox"* ]]
 }
 
 @test "blue-zone:: unknown command fails" {

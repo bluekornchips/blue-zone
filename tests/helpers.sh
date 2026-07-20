@@ -51,10 +51,10 @@ _setup_ssh_keys_tmpdir() {
 }
 
 _setup_local_config() {
-	LOCAL_CONFIG_DIR="${BATS_TEST_TMPDIR}/blue-zone"
-	mkdir -p "${LOCAL_CONFIG_DIR}/vm/100"
-	LOCAL_CONFIG_FILE="${LOCAL_CONFIG_DIR}/vm/100/config.json"
-	export LOCAL_CONFIG_DIR LOCAL_CONFIG_FILE
+	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
+	LOCAL_CONFIG_FILE="${BLUE_ZONE_HOME}/guests/100/guest.json"
+	export BLUE_ZONE_HOME LOCAL_CONFIG_FILE
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "debian",
@@ -87,10 +87,8 @@ EOF
 }
 
 _setup_backup_targets() {
-	TARGETS_DIR="${BATS_TEST_TMPDIR}/targets"
-	mkdir -p "${TARGETS_DIR}"
-	export TARGETS_DIR
-	cat >"${TARGETS_DIR}/backup.json" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
+	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
 {
   "paths": [
     "/opt/blue-zone/data/forgejo",
@@ -114,10 +112,9 @@ _setup_backups_tmpdir() {
 _run_entry() {
 	run env \
 		REPO_ROOT="${REPO_ROOT}" \
-		LOCAL_CONFIG_DIR="${LOCAL_CONFIG_DIR}" \
+		BLUE_ZONE_HOME="${BLUE_ZONE_HOME}" \
 		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
 		BLUE_ZONE_SSH_CONFIG="${BLUE_ZONE_SSH_CONFIG}" \
-		TARGETS_DIR="${TARGETS_DIR:-}" \
 		BACKUPS_DIR="${BACKUPS_DIR:-}" \
 		"${ENTRY}" "$@"
 

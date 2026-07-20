@@ -3,7 +3,7 @@
 # Central table of hardcoded defaults
 #
 
-# scripts/vm/debian/provision.sh
+# scripts/guests/debian/provision.sh
 DEFAULT_IMAGE_RELEASE=20250316-2053
 DEFAULT_IMAGE_NAME="debian-12-genericcloud-amd64-${DEFAULT_IMAGE_RELEASE}.qcow2"
 DEFAULT_IMAGE_URL="https://cdimage.debian.org/images/cloud/bookworm/${DEFAULT_IMAGE_RELEASE}/${DEFAULT_IMAGE_NAME}"
@@ -22,11 +22,11 @@ export DEFAULT_IMAGE_RELEASE DEFAULT_IMAGE_NAME DEFAULT_IMAGE_URL \
 	DEFAULT_TEMPLATE_NAME DEFAULT_DISK_GB DEFAULT_TEMPLATE_MEMORY_MB \
 	DEFAULT_TEMPLATE_CORES DEFAULT_WAIT_IP_SECONDS DEFAULT_WAIT_IP_SLEEP
 
-# scripts/vm/debian/provision.sh, scripts/vm.sh
+# scripts/guests/debian/provision.sh, scripts/guest.sh
 DEFAULT_KVM=1
 export DEFAULT_KVM
 
-# scripts/vm.sh
+# scripts/guest.sh
 DEFAULT_WAIT_SSH_SECONDS=600
 DEFAULT_WAIT_SSH_SLEEP=10
 export DEFAULT_WAIT_SSH_SECONDS DEFAULT_WAIT_SSH_SLEEP

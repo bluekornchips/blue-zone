@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Workstation paths and VM configuration loading.
+# Workstation paths and guest configuration loading.
+# Private config tree: ~/.blue-zone/{proxmox,guests,ssh,backups}
 #
 
 source "${BASH_SOURCE%/*}/../../config/default-values.sh"
@@ -9,24 +10,22 @@ source "${BASH_SOURCE%/*}/validate.sh"
 # Resolve the workstation blue-zone home directory.
 #
 # Layout:
-#   <home>/ssh/                 shared managed guest keys
-#   <home>/backups/<epoch>/     completed backup runs
-#   <home>/vm/<vmid>/config.json
-#   <home>/vm/<vmid>/backup.json
+#   <home>/ssh/                      shared managed guest keys
+#   <home>/backups/<epoch>/          completed backup runs
+#   <home>/proxmox/                  node harden, Tailscale, notifications
+#   <home>/guests/<vmid>/guest.json
+#   <home>/guests/<vmid>/backup-paths.json
 #
-# Override with BLUE_ZONE_HOME. LOCAL_CONFIG_DIR is a second override used by
-# tests to point at an isolated directory.
+# Override with BLUE_ZONE_HOME.
 blue_zone_home() {
 	local home
 
 	if [[ -n "${BLUE_ZONE_HOME:-}" ]]; then
 		home="${BLUE_ZONE_HOME}"
-	elif [[ -n "${LOCAL_CONFIG_DIR:-}" ]]; then
-		home="${LOCAL_CONFIG_DIR}"
 	elif [[ -n "${HOME:-}" ]]; then
-		home="${HOME}/blue-zone"
+		home="${HOME}/.blue-zone"
 	else
-		echo "blue_zone_home:: HOME or a blue-zone home override is required" >&2
+		echo "blue_zone_home:: HOME or BLUE_ZONE_HOME is required" >&2
 		return 1
 	fi
 
@@ -37,23 +36,23 @@ blue_zone_home() {
 }
 
 # Directory for one guest under the workstation tree.
-vm_dir() {
+guest_dir() {
 	local vmid="$1"
 	local home
 
 	validate_vmid "${vmid}" || return 1
 	home="$(blue_zone_home)" || return 1
-	printf '%s/vm/%s' "${home}" "${vmid}"
+	printf '%s/guests/%s' "${home}" "${vmid}"
 
 	return 0
 }
 
-vm_config_path() {
+guest_config_path() {
 	local vmid="$1"
 	local dir
 
-	dir="$(vm_dir "${vmid}")" || return 1
-	printf '%s/config.json' "${dir}"
+	dir="$(guest_dir "${vmid}")" || return 1
+	printf '%s/guest.json' "${dir}"
 
 	return 0
 }
@@ -62,20 +61,22 @@ backup_config_path() {
 	local dir
 	local vmid
 
-	if [[ -n "${TARGETS_DIR:-}" ]]; then
-		dir="${TARGETS_DIR}"
-		validate_absolute_path "backup config directory" "${dir}" || return 1
-		printf '%s/backup.json' "${dir}"
-		return 0
-	fi
-
 	vmid="${GUEST_VMID:-}"
 	if [[ -z "${vmid}" ]]; then
-		echo "backup_config_path:: GUEST_VMID is required when TARGETS_DIR is unset" >&2
+		echo "backup_config_path:: GUEST_VMID is required" >&2
 		return 1
 	fi
-	dir="$(vm_dir "${vmid}")" || return 1
-	printf '%s/backup.json' "${dir}"
+	dir="$(guest_dir "${vmid}")" || return 1
+	printf '%s/backup-paths.json' "${dir}"
+
+	return 0
+}
+
+proxmox_dir() {
+	local home
+
+	home="$(blue_zone_home)" || return 1
+	printf '%s/proxmox' "${home}"
 
 	return 0
 }
@@ -88,16 +89,45 @@ default_backups_dir() {
 	return 0
 }
 
-# Load one VM configuration from vm/<vmid>/config.json.
-load_local_config() {
+# Load optional KEY=VAL secrets from a file into the current shell.
+#
+# Inputs:
+# - $1: absolute path to secrets.env
+#
+# Side Effects:
+# - Exports variables defined in the file
+#
+# Returns:
+# - 0 when the file is missing or loads cleanly
+# - 1 when the file exists but cannot be sourced
+load_secrets_env() {
+	local path="$1"
+
+	if [[ ! -f "${path}" ]]; then
+		return 0
+	fi
+	set -a
+	# shellcheck disable=SC1090
+	source "${path}" || {
+		set +a
+		echo "load_secrets_env:: failed to load ${path}" >&2
+		return 1
+	}
+	set +a
+
+	return 0
+}
+
+# Load one guest configuration from guests/<vmid>/guest.json.
+load_guest_config() {
 	local vmid="$1"
 	local config
-	config="$(vm_config_path "${vmid}")" || return 1
+	config="$(guest_config_path "${vmid}")" || return 1
 
 	validate_vmid "${vmid}" || return 1
 	if [[ ! -f "${config}" ]]; then
-		echo "load_local_config:: missing ${config}" >&2
-		echo "load_local_config:: copy config/vm.json.example to that path and fill it in" >&2
+		echo "load_guest_config:: missing ${config}" >&2
+		echo "load_guest_config:: copy config/example/guests/100/guest.json to that path and fill it in" >&2
 		return 1
 	fi
 
@@ -129,7 +159,7 @@ load_local_config() {
 	gateway="$(jq -er '(.gateway // "") | select(type == "string")' "${config}")" || return 1
 
 	if [[ -z "${type}" || -z "${pve_host}" || -z "${name}" || -z "${guest_user}" ]]; then
-		echo "load_local_config:: type, pve_host, name, and guest_user are required in ${config}" >&2
+		echo "load_guest_config:: type, pve_host, name, and guest_user are required in ${config}" >&2
 		return 1
 	fi
 
@@ -144,11 +174,11 @@ load_local_config() {
 	validate_data_disk_path "${data_disk}" || return 1
 
 	if [[ "${vmid}" == "${template}" ]]; then
-		echo "load_local_config:: guest VMID ${vmid} cannot equal template ${template}" >&2
+		echo "load_guest_config:: guest VMID ${vmid} cannot equal template ${template}" >&2
 		return 1
 	fi
 	if [[ (-n "${ip}" && -z "${gateway}") || (-z "${ip}" && -n "${gateway}") ]]; then
-		echo "load_local_config:: ip and gateway must be set together in ${config}" >&2
+		echo "load_guest_config:: ip and gateway must be set together in ${config}" >&2
 		return 1
 	fi
 	if [[ -n "${ip}" ]]; then
@@ -174,7 +204,7 @@ load_local_config() {
 	return 0
 }
 
-require_vmid_and_load() {
+require_guest_and_load() {
 	local prefix="$1"
 	local vmid="${2:-}"
 
@@ -182,7 +212,7 @@ require_vmid_and_load() {
 		echo "${prefix}:: requires a VMID" >&2
 		return 1
 	fi
-	load_local_config "${vmid}"
+	load_guest_config "${vmid}"
 
 	return $?
 }

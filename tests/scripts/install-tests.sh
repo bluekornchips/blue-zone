@@ -178,16 +178,16 @@ EOF
 @test "copy_local_overrides:: pushes every local per-service file onto the guest" {
 	GUEST_VMID="100"
 	export GUEST_VMID
-	mkdir -p "${LOCAL_CONFIG_DIR}/vm/100/frigate"
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/frigate"
 	printf 'FRIGATE_CAMERA_1_URL=rtsp://example\n' \
-		>"${LOCAL_CONFIG_DIR}/vm/100/frigate/.env"
+		>"${BLUE_ZONE_HOME}/guests/100/frigate/secrets.env"
 	SSH_MKTEMP_PATH="/opt/blue-zone/data/frigate/.blue-zone-copy.mock"
 	export SSH_MKTEMP_PATH
 	_setup_install_ssh
 
 	run copy_local_overrides "frigate" "100"
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"/opt/blue-zone/data/frigate/.env"* ]]
+	[[ "${output}" == *"/opt/blue-zone/data/frigate/secrets.env"* ]]
 	grep -Fq -- "mktemp" "${BATS_TEST_TMPDIR}/install.calls"
 	grep -Fq -- "tee" "${BATS_TEST_TMPDIR}/install.calls"
 	grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
@@ -299,12 +299,12 @@ EOF
 @test "copy_local_overrides:: rolls back earlier override files when a later one fails" {
 	GUEST_VMID="100"
 	FORCE="true"
-	SSH_FAIL_MATCH="extra.yaml"
+	SSH_FAIL_MATCH="secrets.env"
 	SSH_MKTEMP_PATH="/opt/blue-zone/data/frigate/.blue-zone-copy.mock"
 	export GUEST_VMID FORCE SSH_FAIL_MATCH SSH_MKTEMP_PATH
-	mkdir -p "${LOCAL_CONFIG_DIR}/vm/100/frigate/config"
-	printf 'one=1\n' >"${LOCAL_CONFIG_DIR}/vm/100/frigate/.env"
-	printf 'two=2\n' >"${LOCAL_CONFIG_DIR}/vm/100/frigate/config/extra.yaml"
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/frigate/config"
+	printf 'one=1\n' >"${BLUE_ZONE_HOME}/guests/100/frigate/secrets.env"
+	printf 'two=2\n' >"${BLUE_ZONE_HOME}/guests/100/frigate/config/extra.yaml"
 	_setup_install_ssh
 
 	INSTALL_PUBLISH_RECORDS=()
@@ -314,7 +314,7 @@ EOF
 	[[ "${run_status}" -eq 1 ]]
 	[[ "${#INSTALL_PUBLISH_RECORDS[@]}" -eq 1 ]]
 	rollback_install_publishes
-	grep -Eq -- 'rm -f.*/opt/blue-zone/data/frigate/\.env' "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Eq -- 'rm -f.*/opt/blue-zone/data/frigate/config/extra\.yaml' "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "rollback_install_publishes:: reloads restored sysctl drop-in" {
@@ -347,13 +347,13 @@ EOF
 }
 
 @test "blue-zone install:: dry-run also stages local per-service override files" {
-	mkdir -p "${LOCAL_CONFIG_DIR}/vm/100/frigate"
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/frigate"
 	printf 'FRIGATE_CAMERA_1_URL=rtsp://example\n' \
-		>"${LOCAL_CONFIG_DIR}/vm/100/frigate/.env"
+		>"${BLUE_ZONE_HOME}/guests/100/frigate/secrets.env"
 
 	_run_entry install 100 --frigate --dry-run
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"/opt/blue-zone/data/frigate/.env"* ]]
+	[[ "${output}" == *"/opt/blue-zone/data/frigate/secrets.env"* ]]
 }
 
 @test "blue-zone install:: dry-run uses default staging for forgejo and tailscale" {
