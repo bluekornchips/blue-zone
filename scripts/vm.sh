@@ -138,6 +138,11 @@ run_vm() {
 	local provision_bundle
 	provision_bundle="$(bundle_files_to_temp \
 		"${REPO_ROOT}/config/default-values.sh" \
+		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
+		"${REPO_ROOT}/scripts/vm/debian/provision-cleanup.sh" \
+		"${REPO_ROOT}/scripts/vm/debian/provision-preflight.sh" \
+		"${REPO_ROOT}/scripts/vm/debian/provision-image-template.sh" \
+		"${REPO_ROOT}/scripts/vm/debian/provision-guest.sh" \
 		"${provision}")" || return 1
 	local script_base64
 	script_base64="$(base64_encode_file "${provision_bundle}")" || {
@@ -178,8 +183,16 @@ destroy_vm() {
 		return 0
 	fi
 
+	local destroy_bundle
+	destroy_bundle="$(bundle_files_to_temp \
+		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
+		"${REPO_ROOT}/scripts/vm/destroy.sh")" || return 1
 	local script_base64
-	script_base64="$(base64_encode_file "${REPO_ROOT}/scripts/vm/destroy.sh")" || return 1
+	script_base64="$(base64_encode_file "${destroy_bundle}")" || {
+		rm -f "${destroy_bundle}"
+		return 1
+	}
+	rm -f "${destroy_bundle}"
 	local remote_command
 	remote_command="$(remote_run_script_cmd \
 		"${script_base64}" \

@@ -1,81 +1,121 @@
 #!/usr/bin/env bash
 #
-# Shared command mocks.
+# Shared PATH stubs for tests. Require _setup_fake_root first.
 #
 
-mock_ssh() {
-	ssh() {
-		local arg
-		for arg in "$@"; do
-			if [[ "${arg}" == "-G" ]]; then
-				command ssh "$@"
-				return $?
-			fi
-		done
-		printf 'ssh mock'
-		printf ' <%s>' "$@"
-		printf '\n'
-
-		return 0
-	}
-	export -f ssh
-
-	return 0
-}
-
-mock_rsync() {
-	rsync() {
-		printf 'rsync mock'
-		printf ' <%s>' "$@"
-		printf '\n'
-
-		return 0
-	}
-	export -f rsync
-
-	return 0
-}
-
-mock_ssh_keygen() {
-	ssh-keygen() {
-		case "${1:-}" in
-		-F)
-			return 1
-			;;
-		-R)
-			return 0
-			;;
+_install_ssh() {
+	_write_fake_bin ssh <<'EOF'
+prev=""
+for a in "$@"; do
+	if [[ "${prev}" == "-G" ]]; then
+		case "${a}" in
+		test-pve) printf 'hostname 203.0.113.10\n' ;;
+		test-guest) printf 'hostname 203.0.113.50\n' ;;
+		*) printf 'hostname %s\n' "${a}" ;;
 		esac
-		printf 'ssh-keygen mock'
-		printf ' <%s>' "$@"
-		printf '\n'
+		exit 0
+	fi
+	prev="${a}"
+done
+printf 'ssh mock'
+printf ' <%s>' "$@"
+printf '\n'
+EOF
+}
 
-		local output=""
-		local previous=""
-		local argument
-		for argument in "$@"; do
-			if [[ "${previous}" == "-f" ]]; then
-				output="${argument}"
-			fi
-			previous="${argument}"
-		done
-		if [[ -n "${output}" ]]; then
-			mkdir -p "$(dirname "${output}")"
-			: >"${output}"
-			printf 'ssh-ed25519 AAAA mock\n' >"${output}.pub"
-		fi
+_install_rsync() {
+	_write_fake_bin rsync <<'EOF'
+printf 'rsync mock'
+printf ' <%s>' "$@"
+printf '\n'
+EOF
+}
 
-		return 0
-	}
-	export -f ssh-keygen
-
-	return 0
+_install_ssh_keygen() {
+	_write_fake_bin ssh-keygen <<'EOF'
+case "${1:-}" in
+-F) exit 1 ;;
+-R) exit 0 ;;
+esac
+printf 'ssh-keygen mock'
+printf ' <%s>' "$@"
+printf '\n'
+prev=""
+for a in "$@"; do
+	if [[ "${prev}" == "-f" ]]; then
+		mkdir -p "$(dirname "${a}")"
+		: >"${a}"
+		printf 'ssh-ed25519 AAAA mock\n' >"${a}.pub"
+	fi
+	prev="${a}"
+done
+EOF
 }
 
 write_mock_ssh_keys() {
 	mkdir -p "${SSH_KEYS_DIR}"
 	printf 'mock key file\n' >"${SSH_KEYS_DIR}/blue-zone_ed25519"
 	printf 'ssh-ed25519 AAAA mock\n' >"${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
+}
 
-	return 0
+# File-backed qm stub. Needs CONF_DIR.
+# Knobs: QM_QUERY_ERROR_ID QM_FAIL_TAGS QM_FAIL_START QM_STATE QM_GUEST_EMPTY
+_install_qm() {
+	_write_fake_bin qm <<'EOF'
+cmd="${1:-}"
+id="${2:-}"
+cfg="${CONF_DIR}/${id}.config"
+case "${cmd}" in
+config)
+	[[ "${QM_QUERY_ERROR_ID:-}" == "${id}" ]] && { echo "query transport failed" >&2; exit 1; }
+	[[ -f "${cfg}" ]] || { echo "Configuration file does not exist" >&2; exit 1; }
+	cat "${cfg}"
+	;;
+create) printf 'name: blue-zone-debian-12-cloud\n' >"${cfg}" ;;
+clone) printf 'name: test-guest\n' >"${CONF_DIR}/${3}.config" ;;
+set)
+	touch "${cfg}"
+	case "${3:-}" in
+	--tags)
+		[[ "${QM_FAIL_TAGS:-}" == "1" ]] && exit 1
+		printf 'tags: %s\n' "${4}" >>"${cfg}"
+		;;
+	--scsi2) printf 'scsi2: %s\n' "${4}" >>"${cfg}" ;;
+	--delete)
+		[[ "${4:-}" == "scsi2" ]] || exit 0
+		grep -v '^scsi2:' "${cfg}" >"${cfg}.tmp" && mv "${cfg}.tmp" "${cfg}"
+		;;
+	esac
+	;;
+template) printf 'template: 1\n' >>"${cfg}" ;;
+status) [[ -f "${cfg}" ]] || exit 1; printf 'status: %s\n' "${QM_STATE:-stopped}" ;;
+start) [[ "${QM_FAIL_START:-}" == "1" ]] && exit 1; true ;;
+guest)
+	[[ "${QM_GUEST_EMPTY:-}" == "1" ]] && { printf '[]\n'; exit 0; }
+	printf '%s\n' '[{"name":"eth0","ip-addresses":[{"ip-address":"203.0.113.50","ip-address-type":"ipv4"}]}]'
+	;;
+destroy) rm -f "${cfg}" ;;
+stop | resize) ;;
+*) exit 1 ;;
+esac
+EOF
+}
+
+_install_provision_bins() {
+	_write_fake_bin wget <<'EOF'
+prev=""
+for a in "$@"; do
+	[[ "${prev}" == "-O" ]] && : >"${a}"
+	prev="${a}"
+done
+EOF
+	_write_fake_bin virt-customize <<'EOF'
+exit 0
+EOF
+	_write_fake_bin findmnt <<'EOF'
+exit 1
+EOF
+	_write_fake_bin blkid <<'EOF'
+printf '11111111-2222-3333-4444-555555555555\n'
+EOF
 }

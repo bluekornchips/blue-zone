@@ -3,7 +3,7 @@
 load ../../helpers.sh
 
 setup_file() {
-	_setup_cli
+	_setup_file
 
 	return 0
 }
@@ -84,7 +84,8 @@ _run_docker_install() {
 
 	_run_docker_install
 	[[ "${status}" -eq 0 ]]
-	! grep -Fq -- "apt-get" "${FAKE_ROOT}/calls.log"
+	run grep -Fq -- "apt-get" "${FAKE_ROOT}/calls.log"
+	[[ "${status}" -ne 0 ]]
 }
 
 @test "docker.sh:: installs packages and writes the repo key" {
@@ -92,7 +93,7 @@ _run_docker_install() {
 	[[ "${status}" -eq 0 ]]
 	grep -Fq -- "DPkg::Lock::Timeout=90" "${FAKE_ROOT}/calls.log"
 	grep -Fq -- "docker-compose-plugin" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "systemctl <enable> <--now> <docker>" "${FAKE_ROOT}/calls.log"
+	_assert_fake_call "systemctl <enable> <--now> <docker>" "${FAKE_ROOT}/calls.log"
 	[[ -f "${APT_KEYRINGS_DIR}/docker.asc" ]]
 	[[ -f "${APT_SOURCES_DIR}/docker.sources" ]]
 }
@@ -103,5 +104,6 @@ _run_docker_install() {
 
 	_run_docker_install
 	[[ "${status}" -eq 1 ]]
-	! grep -Fq -- "systemctl" "${FAKE_ROOT}/calls.log"
+	run grep -Fq -- "systemctl" "${FAKE_ROOT}/calls.log"
+	[[ "${status}" -ne 0 ]]
 }

@@ -39,60 +39,54 @@ run_compose() {
 		return 1
 	fi
 
-	local name
-	case "${action}" in
-	create)
-		if [[ -n "${service}" ]]; then
-			_compose_service_cmd "${service}" up -d "${service}" || return 1
-		else
-			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
-				_compose_service_cmd "${name}" up -d || return 1
-			done
-		fi
-		;;
-	destroy)
-		if [[ -n "${service}" ]]; then
-			_compose_service_cmd "${service}" down || return 1
-		else
-			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
-				_compose_service_cmd "${name}" down || return 1
-			done
-		fi
-		;;
-	start)
-		if [[ -n "${service}" ]]; then
-			_compose_service_cmd "${service}" start "${service}" || return 1
-		else
-			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
-				_compose_service_cmd "${name}" start || return 1
-			done
-		fi
-		;;
-	stop)
-		# Keeps the container instead of removing it, so a later start or
-		# create reuses it rather than creating a new one. Keeps first-boot
-		# state that only prints once, such as Frigate's generated admin
-		# password, and keeps prior `docker compose logs` history.
-		if [[ -n "${service}" ]]; then
-			_compose_service_cmd "${service}" stop || return 1
-		else
-			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
-				_compose_service_cmd "${name}" stop || return 1
-			done
-		fi
-		;;
-	logs)
+	if [[ "${action}" == "logs" ]]; then
 		if [[ -z "${service}" ]]; then
 			echo "run_compose:: logs requires a service" >&2
 			return 1
 		fi
 		_compose_service_cmd "${service}" logs --follow || return 1
+		return 0
+	fi
+
+	# Map each action to Compose args once. stop keeps containers so a later
+	# start or create reuses them, preserving first-boot state and log history.
+	local compose_args=()
+	case "${action}" in
+	create)
+		compose_args=(up -d)
+		if [[ -n "${service}" ]]; then
+			compose_args+=("${service}")
+		fi
+		;;
+	destroy)
+		compose_args=(down)
+		;;
+	start)
+		compose_args=(start)
+		if [[ -n "${service}" ]]; then
+			compose_args+=("${service}")
+		fi
+		;;
+	stop)
+		compose_args=(stop)
 		;;
 	*)
 		echo "run_compose:: action must be create, destroy, start, stop, or logs" >&2
 		return 1
 		;;
 	esac
+
+	local services=()
+	if [[ -n "${service}" ]]; then
+		services=("${service}")
+	else
+		services=("${SUPPORTED_INSTALL_SERVICES[@]}")
+	fi
+
+	local name
+	for name in "${services[@]}"; do
+		_compose_service_cmd "${name}" "${compose_args[@]}" || return 1
+	done
 
 	return 0
 }

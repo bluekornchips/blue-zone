@@ -4,32 +4,8 @@
 #
 
 _setup_file() {
-	local script_name="$1"
+	local script_name="${1:-}"
 
-	if [[ -z "${REPO_ROOT:-}" ]]; then
-		REPO_ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)" || {
-			echo "Cannot resolve repository root" >&2
-			return 1
-		}
-	fi
-	GIT_ROOT="${REPO_ROOT}"
-	export REPO_ROOT GIT_ROOT
-	ENTRY="${REPO_ROOT}/scripts/bin/blue-zone.sh"
-	SCRIPT="${REPO_ROOT}/scripts/${script_name}"
-	[[ -f "${ENTRY}" ]] || {
-		echo "Entrypoint not found: ${ENTRY}" >&2
-		return 1
-	}
-	[[ -f "${SCRIPT}" ]] || {
-		echo "Script not found: ${SCRIPT}" >&2
-		return 1
-	}
-	export ENTRY SCRIPT
-
-	return 0
-}
-
-_setup_cli() {
 	if [[ -z "${REPO_ROOT:-}" ]]; then
 		REPO_ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)" || {
 			echo "Cannot resolve repository root" >&2
@@ -45,12 +21,23 @@ _setup_cli() {
 	}
 	export ENTRY
 
+	if [[ -n "${script_name}" ]]; then
+		SCRIPT="${REPO_ROOT}/scripts/${script_name}"
+		[[ -f "${SCRIPT}" ]] || {
+			echo "Script not found: ${SCRIPT}" >&2
+			return 1
+		}
+		export SCRIPT
+	fi
+
 	return 0
 }
 
 _setup() {
 	source "${REPO_ROOT}/scripts/lib/common.sh"
-	source "${SCRIPT}"
+	if [[ -n "${SCRIPT:-}" ]]; then
+		source "${SCRIPT}"
+	fi
 
 	return 0
 }
@@ -76,8 +63,8 @@ _setup_local_config() {
   "guest_user": "test-user",
   "storage": "local-lvm",
   "template": 9000,
-  "memory_mb": 4096,
-  "cores": 2,
+  "memory_mb": 2048,
+  "cores": 1,
   "data_disk": "",
   "ip": "",
   "gateway": ""
@@ -116,6 +103,14 @@ EOF
 	return 0
 }
 
+_setup_backups_tmpdir() {
+	BACKUPS_DIR="${BATS_TEST_TMPDIR}/backups"
+	mkdir -p "${BACKUPS_DIR}"
+	export BACKUPS_DIR
+
+	return 0
+}
+
 _run_entry() {
 	run env \
 		REPO_ROOT="${REPO_ROOT}" \
@@ -137,14 +132,6 @@ _assert_all_service_compose_flags() {
 		[[ "${output_text}" == *"--project-directory /opt/blue-zone/data/${service}"* ]] || return 1
 		[[ "${output_text}" == *"-f /opt/blue-zone/data/${service}/docker-compose.yaml"* ]] || return 1
 	done < <(list_install_services)
-
-	return 0
-}
-
-_setup_backups_tmpdir() {
-	BACKUPS_DIR="${BATS_TEST_TMPDIR}/backups"
-	mkdir -p "${BACKUPS_DIR}"
-	export BACKUPS_DIR
 
 	return 0
 }
@@ -173,6 +160,20 @@ EOF
 		cat
 	} >"${path}"
 	chmod +x "${path}"
+
+	return 0
+}
+
+_assert_fake_call() {
+	grep -Fq -- "$1" "${FAKE_ROOT}/calls.log"
+	return $?
+}
+
+_assert_no_fake_call() {
+	if grep -Fq -- "$1" "${FAKE_ROOT}/calls.log"; then
+		echo "_assert_no_fake_call:: unexpected: $1" >&2
+		return 1
+	fi
 
 	return 0
 }

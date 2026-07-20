@@ -15,6 +15,7 @@ setup() {
 	_setup_backup_targets
 	_setup_ssh_keys_tmpdir
 	_setup_backups_tmpdir
+	_setup_fake_root
 	DRY_RUN="false"
 	SELECTED_PATHS=()
 	GUEST_NAME="test-guest"
@@ -42,8 +43,23 @@ EOF
 	[[ "${output}" == *"parent path"* ]]
 }
 
+@test "require_contained_destination:: rejects paths that escape the staging root" {
+	run require_contained_destination \
+		"${BACKUPS_DIR}/run.mock.partial" \
+		"${BACKUPS_DIR}/other/escape"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"escapes staging directory"* ]]
+}
+
+@test "require_contained_destination:: accepts a path under the staging root" {
+	run require_contained_destination \
+		"${BACKUPS_DIR}/run.mock.partial" \
+		"${BACKUPS_DIR}/run.mock.partial/remote/test-guest/opt"
+	[[ "${status}" -eq 0 ]]
+}
+
 @test "run_backup:: creates first-run directory and manifest" {
-	mock_rsync
+	_install_rsync
 	SELECTED_PATHS=("${SCRIPT}")
 	export SELECTED_PATHS
 	rm -rf -- "${BACKUPS_DIR}"
@@ -94,7 +110,7 @@ EOF
 	done
 }
 
-@test "blue-zone backup:: CLI supports dry-run selected paths" {
+@test "blue-zone backup:: CLI smoke supports dry-run selected paths" {
 	_run_entry backup 100 --dry-run "${SCRIPT}"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"dry-run"* ]]

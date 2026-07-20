@@ -13,6 +13,8 @@ setup() {
 	_setup
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
+	_setup_fake_root
+	_install_ssh_keygen
 	DRY_RUN="false"
 	GUEST_TYPE="debian"
 	PVE_HOST="test-pve"
@@ -21,15 +23,14 @@ setup() {
 	GUEST_USER="test-user"
 	GUEST_STORAGE="local-lvm"
 	GUEST_TEMPLATE="9000"
-	MEMORY_MB="4096"
-	CORES="2"
+	MEMORY_MB="2048"
+	CORES="1"
 	DATA_DISK=""
 	WAIT_SSH_SECONDS=2
 	WAIT_SSH_SLEEP=0
 	export DRY_RUN GUEST_TYPE PVE_HOST GUEST_VMID GUEST_NAME GUEST_USER
 	export GUEST_STORAGE GUEST_TEMPLATE MEMORY_MB CORES DATA_DISK
 	export WAIT_SSH_SECONDS WAIT_SSH_SLEEP
-	mock_ssh_keygen
 
 	return 0
 }
@@ -55,15 +56,31 @@ _run_vm() {
 }
 
 @test "wait_guest_ssh:: succeeds after a working probe" {
-	mock_ssh
+	_install_ssh
 
 	run wait_guest_ssh test-guest
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"ready after"* ]]
 }
 
+@test "wait_guest_ssh:: times out when probes never succeed" {
+	WAIT_SSH_SECONDS=0
+	WAIT_SSH_SLEEP=0
+	export WAIT_SSH_SECONDS WAIT_SSH_SLEEP
+	source /dev/stdin <<'EOF'
+ssh() {
+	return 1
+}
+EOF
+	export -f ssh
+
+	run wait_guest_ssh test-guest
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"timed out"* ]]
+}
+
 @test "wait_cloud_init:: succeeds once cloud-init reports done" {
-	mock_ssh
+	_install_ssh
 
 	run wait_cloud_init test-guest
 	[[ "${status}" -eq 0 ]]
@@ -71,9 +88,11 @@ _run_vm() {
 }
 
 @test "wait_cloud_init:: fails closed when cloud-init reports an error" {
-	ssh() {
-		return 1
-	}
+	source /dev/stdin <<'EOF'
+ssh() {
+	return 1
+}
+EOF
 	export -f ssh
 
 	run wait_cloud_init test-guest
@@ -82,7 +101,7 @@ _run_vm() {
 }
 
 @test "reset_guest_known_hosts:: clears alias and HostName when absent" {
-	mock_ssh_keygen
+	_install_ssh_keygen
 
 	run reset_guest_known_hosts test-guest
 	[[ "${status}" -eq 0 ]]
@@ -90,7 +109,7 @@ _run_vm() {
 
 @test "run_vm:: provisions over PVE SSH and waits for guest SSH" {
 	write_mock_ssh_keys
-	mock_ssh
+	_install_ssh
 
 	run run_vm
 	[[ "${status}" -eq 0 ]]

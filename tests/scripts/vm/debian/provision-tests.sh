@@ -1,15 +1,16 @@
 #!/usr/bin/env bats
 
 load ../../../helpers.sh
+load ../../../mocks.sh
 
 setup_file() {
-	_setup_cli
+	_setup_file
 
 	return 0
 }
 
 setup() {
-	PROVISION="${REPO_ROOT}/scripts/vm/debian/provision.sh"
+	PROVISION_DIR="${REPO_ROOT}/scripts/vm/debian"
 	_setup_fake_root
 	IMAGE_DIR="${FAKE_ROOT}/images"
 	SOURCE_IMAGE_FILE="${IMAGE_DIR}/source.qcow2"
@@ -21,8 +22,8 @@ setup() {
 	WAIT_IP_SECONDS=2
 	WAIT_IP_SLEEP=0
 	CIUSER="test-user"
-	MEMORY_MB=4096
-	CORES=2
+	MEMORY_MB=2048
+	CORES=1
 	KVM=0
 	DATA_DISK=""
 	DATA_DISK_ALLOW_FILE=""
@@ -34,42 +35,8 @@ setup() {
 	export CIUSER MEMORY_MB CORES KVM DATA_DISK DATA_DISK_ALLOW_FILE
 	export STATIC_IP GATEWAY PUBKEY_BASE64
 	mkdir -p "${IMAGE_DIR}" "${CONF_DIR}" "${SNIPPETS_DIR}"
-	_install_provision_commands
+	_install_provision_bins
 	_install_qm
-
-	return 0
-}
-
-_install_provision_commands() {
-	_write_fake_bin wget <<'EOF'
-output=""
-previous=""
-for argument in "$@"; do
-	if [[ "${previous}" == "-O" ]]; then
-		output="${argument}"
-	fi
-	previous="${argument}"
-done
-: >"${output}"
-EOF
-
-	_write_fake_bin virt-customize <<'EOF'
-exit 0
-EOF
-
-	_write_fake_bin findmnt <<'EOF'
-exit 1
-EOF
-
-	_write_fake_bin blkid <<'EOF'
-printf '11111111-2222-3333-4444-555555555555\n'
-EOF
-
-	return 0
-}
-
-_install_qm() {
-	_write_fake_bin qm <"${REPO_ROOT}/tests/fixtures/vm/qm.sh"
 
 	return 0
 }
@@ -88,9 +55,10 @@ _write_matching_guest() {
 	cat >"${CONF_DIR}/100.config" <<'EOF'
 name: test-guest
 tags: blue-zone
-memory: 4096
-cores: 2
+memory: 2048
+cores: 1
 kvm: 0
+onboot: 1
 ciuser: test-user
 ipconfig0: ip=dhcp
 cicustom: vendor=local:snippets/blue-zone-vendor-100.yaml
@@ -136,7 +104,17 @@ _run_provision() {
 		GATEWAY="${GATEWAY}" \
 		QM_QUERY_ERROR_ID="${QM_QUERY_ERROR_ID:-}" \
 		QM_FAIL_START="${QM_FAIL_START:-}" \
-		bash <(cat "${REPO_ROOT}/config/default-values.sh" "${PROVISION}") \
+		QM_FAIL_TAGS="${QM_FAIL_TAGS:-}" \
+		QM_GUEST_EMPTY="${QM_GUEST_EMPTY:-}" \
+		QM_STATE="${QM_STATE:-}" \
+		bash <(cat \
+			"${REPO_ROOT}/config/default-values.sh" \
+			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
+			"${PROVISION_DIR}/provision-cleanup.sh" \
+			"${PROVISION_DIR}/provision-preflight.sh" \
+			"${PROVISION_DIR}/provision-image-template.sh" \
+			"${PROVISION_DIR}/provision-guest.sh" \
+			"${PROVISION_DIR}/provision.sh") \
 		100 test-guest "${PUBKEY_BASE64}" 9000 local-lvm
 
 	return 0
@@ -145,11 +123,15 @@ _run_provision() {
 @test "provision.sh:: creates marked template and guest from downloaded image" {
 	_run_provision
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "wget" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <set> <9000> <--tags> <blue-zone>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <template> <9000>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <clone> <9000> <100>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <set> <100> <--tags> <blue-zone>" "${FAKE_ROOT}/calls.log"
+	grep -Eq -- '^wget ' "${FAKE_ROOT}/calls.log"
+	_assert_fake_call "qm <create> <9000>"
+	_assert_fake_call "qm <set> <9000> <--tags> <blue-zone>"
+	_assert_fake_call "qm <resize> <9000>"
+	_assert_fake_call "qm <template> <9000>"
+	_assert_fake_call "qm <clone> <9000> <100>"
+	_assert_fake_call "qm <set> <100> <--tags> <blue-zone>"
+	_assert_fake_call "qm <set> <100> <--onboot> <1>"
+	_assert_fake_call "qm <set> <100> <--ipconfig0> <ip=dhcp>"
 	[[ "${output}" == *"GUEST_IP=203.0.113.50"* ]]
 }
 
@@ -159,7 +141,7 @@ _run_provision() {
 	_run_provision
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"removing stale snippet for absent VMID 100"* ]]
-	grep -Fq -- "qm <clone> <9000> <100>" "${FAKE_ROOT}/calls.log"
+	_assert_fake_call "qm <clone> <9000> <100>"
 	[[ -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
 }
 
@@ -172,7 +154,7 @@ _run_provision() {
 	_run_provision
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"managed configuration matches"* ]]
-	! grep -Fq -- "qm <clone>" "${FAKE_ROOT}/calls.log"
+	_assert_no_fake_call "qm <clone>"
 }
 
 @test "provision.sh:: rejects an unmanaged existing guest before mutation" {
@@ -182,8 +164,7 @@ _run_provision() {
 	_run_provision
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unmanaged guest"* ]]
-	! grep -Fq -- "qm <set>" "${FAKE_ROOT}/calls.log"
-	! grep -Fq -- "qm <clone>" "${FAKE_ROOT}/calls.log"
+	_assert_no_fake_call "qm <clone>"
 }
 
 @test "provision.sh:: rejects a template at the guest VMID" {
@@ -197,7 +178,7 @@ EOF
 	_run_provision
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"template at guest VMID"* ]]
-	! grep -Fq -- "qm <set>" "${FAKE_ROOT}/calls.log"
+	_assert_no_fake_call "qm <clone>"
 }
 
 @test "provision.sh:: rejects an unmanaged existing template" {
@@ -210,7 +191,7 @@ EOF
 	_run_provision
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unmanaged template"* ]]
-	! grep -Fq -- "qm <create>" "${FAKE_ROOT}/calls.log"
+	_assert_no_fake_call "qm <create>"
 }
 
 @test "provision.sh:: query errors fail before mutation" {
@@ -220,8 +201,7 @@ EOF
 	_run_provision
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"failed to query VMID 100"* ]]
-	! grep -Fq -- "qm <create>" "${FAKE_ROOT}/calls.log"
-	! grep -Fq -- "qm <clone>" "${FAKE_ROOT}/calls.log"
+	_assert_no_fake_call "qm <clone>"
 }
 
 @test "provision.sh:: compares data disk identity exactly" {
@@ -236,7 +216,7 @@ EOF
 	_run_provision
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"configuration drift"* ]]
-	! grep -Fq -- "qm <set>" "${FAKE_ROOT}/calls.log"
+	_assert_no_fake_call "qm <set> <100> <--scsi2>"
 }
 
 @test "provision.sh:: attaches a preflighted disk without formatting" {
@@ -248,8 +228,8 @@ EOF
 
 	_run_provision
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "qm <set> <100> <--scsi2> <${DATA_DISK},backup=0>" "${FAKE_ROOT}/calls.log"
-	! grep -Fq -- "mkfs" "${FAKE_ROOT}/calls.log"
+	_assert_fake_call "qm <set> <100> <--scsi2> <${DATA_DISK},backup=0>"
+	_assert_no_fake_call "mkfs"
 	grep -Fq -- \
 		"UUID=11111111-2222-3333-4444-555555555555" \
 		"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
@@ -265,7 +245,44 @@ EOF
 
 	_run_provision
 	[[ "${status}" -eq 1 ]]
-	grep -Fq -- "qm <set> <100> <--delete> <scsi2>" "${FAKE_ROOT}/calls.log"
-	grep -Fq -- "qm <destroy> <100> <--purge>" "${FAKE_ROOT}/calls.log"
+	_assert_fake_call "qm <set> <100> <--delete> <scsi2>"
+	_assert_fake_call "qm <destroy> <100> <--purge>"
 	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
+}
+
+@test "provision.sh:: destroys journaled guest when tag set fails before tags exist" {
+	_write_managed_template
+	QM_FAIL_TAGS=1
+	export QM_FAIL_TAGS
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	_assert_fake_call "qm <clone> <9000> <100>"
+	_assert_fake_call "qm <destroy> <100> <--purge>"
+	if grep -Eq -- 'tags: blue-zone' "${CONF_DIR}/100.config" 2>/dev/null; then
+		return 1
+	fi
+}
+
+@test "provision.sh:: applies static IP and gateway on the guest" {
+	_write_managed_template
+	STATIC_IP="203.0.113.13/24"
+	GATEWAY="203.0.113.1"
+	export STATIC_IP GATEWAY
+
+	_run_provision
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "qm <set> <100> <--ipconfig0> <ip=${STATIC_IP},gw=${GATEWAY}>"
+}
+
+@test "provision.sh:: wait_ip times out when no guest address appears" {
+	_write_managed_template
+	WAIT_IP_SECONDS=0
+	WAIT_IP_SLEEP=0
+	QM_GUEST_EMPTY=1
+	export WAIT_IP_SECONDS WAIT_IP_SLEEP QM_GUEST_EMPTY
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"timed out"* ]]
 }

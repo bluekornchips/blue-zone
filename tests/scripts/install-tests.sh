@@ -14,22 +14,65 @@ setup() {
 	source "${REPO_ROOT}/scripts/lib/services.sh"
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
+	_setup_fake_root
 	DRY_RUN="false"
 	FORCE="false"
 	SELECTED_PROGRAMS=()
 	GUEST_NAME="test-guest"
 	GUEST_USER="test-user"
 	DOCKER_READY="false"
+	INSTALL_PUBLISH_RECORDS=()
+	SSH_TEST_E=1
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/.blue-zone-copy.mock"
+	SSH_MKTEMP_BACKUP="/opt/blue-zone/data/.blue-zone-backup.mock"
+	SSH_SYSCTL_STATUS=0
+	SSH_FAIL_MATCH=""
 	export DRY_RUN FORCE SELECTED_PROGRAMS GUEST_NAME GUEST_USER DOCKER_READY
+	export INSTALL_PUBLISH_RECORDS
+	export SSH_TEST_E SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP SSH_SYSCTL_STATUS SSH_FAIL_MATCH
+
+	return 0
+}
+
+# Guest SSH stub that logs argv and answers via SSH_* env knobs.
+_setup_install_ssh() {
+	: >"${BATS_TEST_TMPDIR}/install.calls"
+	_write_fake_bin ssh <<'EOF'
+printf '%s\n' "$*" >>"${BATS_TEST_TMPDIR}/install.calls"
+line="$*"
+if [[ "${line}" == *"test -e"* ]]; then
+	exit "${SSH_TEST_E:-1}"
+fi
+if [[ "${line}" == *"mktemp"* ]]; then
+	if [[ "${line}" == *"blue-zone-install"* ]]; then
+		printf '/tmp/blue-zone-install.mock\n'
+	elif [[ "${line}" == *"backup"* ]]; then
+		printf '%s\n' "${SSH_MKTEMP_BACKUP}"
+	elif [[ "${line}" == *"/config/"* ]]; then
+		printf '/opt/blue-zone/data/frigate/config/.blue-zone-copy.mock\n'
+	else
+		printf '%s\n' "${SSH_MKTEMP_PATH}"
+	fi
+	exit 0
+fi
+if [[ "${line}" == *"sysctl -p"* ]]; then
+	exit "${SSH_SYSCTL_STATUS:-0}"
+fi
+if [[ -n "${SSH_FAIL_MATCH:-}" && "${line}" == *"${SSH_FAIL_MATCH}"* ]]; then
+	exit 1
+fi
+exit 0
+EOF
 
 	return 0
 }
 
 @test "guest_ssh:: uses configured user and remote sudo arguments" {
-	mock_ssh
+	_install_ssh
 
 	run guest_ssh true
 	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"<-n>"* ]]
 	[[ "${output}" == *"<-l>"* ]]
 	[[ "${output}" == *"<test-user>"* ]]
 	[[ "${output}" == *"<test-guest>"* ]]
@@ -38,139 +81,116 @@ setup() {
 }
 
 @test "guest_ssh_tty:: adds -t so remote progress output stays on one line" {
-	mock_ssh
+	_install_ssh
 
 	run guest_ssh_tty true
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"<-t>"* ]]
+	[[ "${output}" == *"<-n>"* ]]
 	[[ "${output}" == *"<-l>"* ]]
 	[[ "${output}" == *"<test-user>"* ]]
 	[[ "${output}" == *"<test-guest>"* ]]
 	[[ "${output}" == *"<sudo -n true>"* ]]
 }
 
-@test "copy_file:: uses guest mktemp, tee, and atomic rename" {
-	INSTALL_CALLS="${BATS_TEST_TMPDIR}/install.calls"
-	: >"${INSTALL_CALLS}"
-	export INSTALL_CALLS
-	ssh() {
-		printf '%s\n' "$*" >>"${INSTALL_CALLS}"
-		if [[ "$*" == *"test -e"* ]]; then
-			return 1
-		fi
-		if [[ "$*" == *"mktemp"* ]]; then
-			printf '/opt/blue-zone/data/forgejo/.blue-zone-copy.mock\n'
-		fi
+@test "guest_ssh_stdin:: omits -n so a redirected file reaches the remote command" {
+	_install_ssh
 
-		return 0
-	}
-	export -f ssh
+	run guest_ssh_stdin tee /tmp/out
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" != *"<-n>"* ]]
+	[[ "${output}" == *"<-l>"* ]]
+	[[ "${output}" == *"<sudo -n tee /tmp/out>"* ]]
+}
+
+@test "copy_file:: uses guest mktemp, tee, and atomic rename" {
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/forgejo/.blue-zone-copy.mock"
+	export SSH_MKTEMP_PATH
+	_setup_install_ssh
 
 	run copy_file \
 		"config/service/forgejo/docker-compose.yaml" \
 		"/opt/blue-zone/data/forgejo/docker-compose.yaml"
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "mktemp" "${INSTALL_CALLS}"
-	grep -Fq -- "tee" "${INSTALL_CALLS}"
-	grep -Fq -- "mv" "${INSTALL_CALLS}"
+	grep -Fq -- "mktemp" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "tee" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "copy_file:: FORCE overwrites an existing destination without prompting" {
-	INSTALL_CALLS="${BATS_TEST_TMPDIR}/install.calls"
-	: >"${INSTALL_CALLS}"
-	export INSTALL_CALLS
 	FORCE="true"
-	export FORCE
-	ssh() {
-		printf '%s\n' "$*" >>"${INSTALL_CALLS}"
-		if [[ "$*" == *"mktemp"* ]]; then
-			printf '/opt/blue-zone/data/forgejo/.blue-zone-copy.mock\n'
-		fi
-
-		return 0
-	}
-	export -f ssh
+	SSH_TEST_E=0
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/forgejo/.blue-zone-copy.mock"
+	SSH_MKTEMP_BACKUP="/opt/blue-zone/data/forgejo/.blue-zone-backup.mock"
+	export FORCE SSH_TEST_E SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP
+	_setup_install_ssh
 
 	run copy_file \
 		"config/service/forgejo/docker-compose.yaml" \
 		"/opt/blue-zone/data/forgejo/docker-compose.yaml"
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "mv" "${INSTALL_CALLS}"
+	grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "copy_file:: prompts before overwriting and proceeds on yes" {
-	INSTALL_CALLS="${BATS_TEST_TMPDIR}/install.calls"
-	: >"${INSTALL_CALLS}"
-	export INSTALL_CALLS
-	ssh() {
-		printf '%s\n' "$*" >>"${INSTALL_CALLS}"
-		if [[ "$*" == *"mktemp"* ]]; then
-			printf '/opt/blue-zone/data/forgejo/.blue-zone-copy.mock\n'
-		fi
-
-		return 0
-	}
-	export -f ssh
+	SSH_TEST_E=0
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/forgejo/.blue-zone-copy.mock"
+	SSH_MKTEMP_BACKUP="/opt/blue-zone/data/forgejo/.blue-zone-backup.mock"
+	export SSH_TEST_E SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP
+	_setup_install_ssh
 
 	run copy_file \
 		"config/service/forgejo/docker-compose.yaml" \
 		"/opt/blue-zone/data/forgejo/docker-compose.yaml" <<<"y"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"overwrite?"* ]]
-	grep -Fq -- "mv" "${INSTALL_CALLS}"
+	grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "copy_file:: declines to overwrite without --force and no confirmation" {
-	INSTALL_CALLS="${BATS_TEST_TMPDIR}/install.calls"
-	: >"${INSTALL_CALLS}"
-	export INSTALL_CALLS
-	ssh() {
-		printf '%s\n' "$*" >>"${INSTALL_CALLS}"
-		if [[ "$*" == *"mktemp"* ]]; then
-			printf '/opt/blue-zone/data/forgejo/.blue-zone-copy.mock\n'
-		fi
-
-		return 0
-	}
-	export -f ssh
+	SSH_TEST_E=0
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/forgejo/.blue-zone-copy.mock"
+	SSH_MKTEMP_BACKUP="/opt/blue-zone/data/forgejo/.blue-zone-backup.mock"
+	export SSH_TEST_E SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP
+	_setup_install_ssh
 
 	run copy_file \
 		"config/service/forgejo/docker-compose.yaml" \
 		"/opt/blue-zone/data/forgejo/docker-compose.yaml" </dev/null
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"declined to overwrite"* ]]
-	! grep -Fq -- "mv" "${INSTALL_CALLS}"
+	run grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
+	[[ "${status}" -ne 0 ]]
+}
+
+@test "stage_remote_temp:: rejects an unsafe temporary path" {
+	SSH_MKTEMP_PATH="relative-unsafe"
+	export SSH_MKTEMP_PATH
+	_setup_install_ssh
+
+	run stage_remote_temp \
+		"${REPO_ROOT}/config/service/forgejo/docker-compose.yaml" \
+		"/tmp/blue-zone-copy.XXXXXX"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unsafe temporary path"* ]]
 }
 
 @test "copy_local_overrides:: pushes every local per-service file onto the guest" {
 	GUEST_VMID="100"
 	export GUEST_VMID
-	local override_dir="${LOCAL_CONFIG_DIR}/vm/100/frigate"
-	mkdir -p "${override_dir}"
-	printf 'FRIGATE_CAMERA_1_URL=rtsp://example\n' >"${override_dir}/.env"
-
-	INSTALL_CALLS="${BATS_TEST_TMPDIR}/install.calls"
-	: >"${INSTALL_CALLS}"
-	export INSTALL_CALLS
-	ssh() {
-		printf '%s\n' "$*" >>"${INSTALL_CALLS}"
-		if [[ "$*" == *"test -e"* ]]; then
-			return 1
-		fi
-		if [[ "$*" == *"mktemp"* ]]; then
-			printf '/opt/blue-zone/data/frigate/.blue-zone-copy.mock\n'
-		fi
-
-		return 0
-	}
-	export -f ssh
+	mkdir -p "${LOCAL_CONFIG_DIR}/vm/100/frigate"
+	printf 'FRIGATE_CAMERA_1_URL=rtsp://example\n' \
+		>"${LOCAL_CONFIG_DIR}/vm/100/frigate/.env"
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/frigate/.blue-zone-copy.mock"
+	export SSH_MKTEMP_PATH
+	_setup_install_ssh
 
 	run copy_local_overrides "frigate" "100"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/frigate/.env"* ]]
-	grep -Fq -- "mktemp" "${INSTALL_CALLS}"
-	grep -Fq -- "tee" "${INSTALL_CALLS}"
-	grep -Fq -- "mv" "${INSTALL_CALLS}"
+	grep -Fq -- "mktemp" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "tee" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "copy_local_overrides:: is a no-op when no local override directory exists" {
@@ -180,21 +200,134 @@ setup() {
 }
 
 @test "run_install:: validates all local assets before guest mutation" {
-	INSTALL_CALLS="${BATS_TEST_TMPDIR}/install.calls"
-	: >"${INSTALL_CALLS}"
-	export INSTALL_CALLS
-	ssh() {
-		printf 'called\n' >>"${INSTALL_CALLS}"
-
-		return 0
-	}
-	export -f ssh
+	SELECTED_PROGRAMS=(forgejo)
 	INSTALL_ASSET_ROOT="${BATS_TEST_TMPDIR}/missing-assets"
-	export INSTALL_ASSET_ROOT
+	export SELECTED_PROGRAMS INSTALL_ASSET_ROOT
+	_setup_install_ssh
 
 	run run_install
 	[[ "${status}" -eq 1 ]]
-	[[ ! -s "${INSTALL_CALLS}" ]]
+	[[ ! -s "${BATS_TEST_TMPDIR}/install.calls" ]]
+}
+
+@test "run_install:: rejects an empty service selection" {
+	SELECTED_PROGRAMS=()
+	export SELECTED_PROGRAMS
+
+	run run_install
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"select at least one service"* ]]
+}
+
+@test "run_install:: publishes every frigate file when ssh would steal loop stdin" {
+	SELECTED_PROGRAMS=(frigate)
+	DOCKER_READY="true"
+	FORCE="true"
+	GUEST_VMID="100"
+	export SELECTED_PROGRAMS DOCKER_READY FORCE GUEST_VMID
+	: >"${BATS_TEST_TMPDIR}/install.calls"
+	# Mimic OpenSSH without -n: drain caller stdin so a while-read loop loses
+	# later rows unless guest_ssh passes -n.
+	_write_fake_bin ssh <<'EOF'
+printf '%s\n' "$*" >>"${BATS_TEST_TMPDIR}/install.calls"
+line="$*"
+case " ${line} " in
+*" -n "* | *" -n")
+	;;
+*)
+	cat >/dev/null || true
+	;;
+esac
+if [[ "${line}" == *"test -e"* ]]; then
+	exit 1
+fi
+if [[ "${line}" == *"mktemp"* ]]; then
+	if [[ "${line}" == *"blue-zone-install"* ]]; then
+		printf '/tmp/blue-zone-install.mock\n'
+	elif [[ "${line}" == *"/config/"* ]]; then
+		printf '/opt/blue-zone/data/frigate/config/.blue-zone-copy.mock\n'
+	else
+		printf '/opt/blue-zone/data/frigate/.blue-zone-copy.mock\n'
+	fi
+	exit 0
+fi
+exit 0
+EOF
+
+	run run_install
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"config/service/frigate/docker-compose.yaml"* ]]
+	[[ "${output}" == *"config/service/frigate/config.yaml"* ]]
+	grep -Fq -- "frigate/docker-compose.yaml" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "frigate/config/config.yaml" "${BATS_TEST_TMPDIR}/install.calls"
+}
+
+@test "run_install:: rolls back earlier publishes when a later service fails" {
+	SELECTED_PROGRAMS=(forgejo frigate)
+	DOCKER_READY="true"
+	# Match publish mv of final dest only; staged tee paths also contain frigate/docker-compose.yaml.
+	SSH_FAIL_MATCH="frigate/docker-compose.yaml /opt/blue-zone/data/frigate/docker-compose.yaml"
+	export SELECTED_PROGRAMS DOCKER_READY SSH_FAIL_MATCH
+	_setup_install_ssh
+
+	run run_install
+	[[ "${status}" -eq 1 ]]
+	grep -Fq -- "forgejo/docker-compose.yaml" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Eq -- 'rm -f.*/opt/blue-zone/data/forgejo/docker-compose.yaml' "${BATS_TEST_TMPDIR}/install.calls"
+}
+
+@test "publish_local_file:: sysctl hook restores prior file when sysctl -p fails" {
+	FORCE="true"
+	SSH_TEST_E=0
+	SSH_SYSCTL_STATUS=1
+	SSH_MKTEMP_PATH="/etc/sysctl.d/.blue-zone-copy.mock"
+	SSH_MKTEMP_BACKUP="/etc/sysctl.d/.blue-zone-backup.mock"
+	export FORCE SSH_TEST_E SSH_SYSCTL_STATUS SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP
+	_setup_install_ssh
+
+	run publish_local_file \
+		"${REPO_ROOT}/config/service/tailscale/99-blue-zone-tailscale.conf" \
+		"/etc/sysctl.d/99-blue-zone-tailscale.conf" \
+		"config/service/tailscale/99-blue-zone-tailscale.conf" \
+		"sysctl"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"failed to apply"* ]]
+	grep -Fq -- ".blue-zone-backup.mock" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "99-blue-zone-tailscale.conf" "${BATS_TEST_TMPDIR}/install.calls"
+}
+
+@test "copy_local_overrides:: rolls back earlier override files when a later one fails" {
+	GUEST_VMID="100"
+	FORCE="true"
+	SSH_FAIL_MATCH="extra.yaml"
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/frigate/.blue-zone-copy.mock"
+	export GUEST_VMID FORCE SSH_FAIL_MATCH SSH_MKTEMP_PATH
+	mkdir -p "${LOCAL_CONFIG_DIR}/vm/100/frigate/config"
+	printf 'one=1\n' >"${LOCAL_CONFIG_DIR}/vm/100/frigate/.env"
+	printf 'two=2\n' >"${LOCAL_CONFIG_DIR}/vm/100/frigate/config/extra.yaml"
+	_setup_install_ssh
+
+	INSTALL_PUBLISH_RECORDS=()
+	# Call in-shell so the journal array is not trapped in a bats subshell.
+	run_status=0
+	copy_local_overrides "frigate" "100" || run_status=$?
+	[[ "${run_status}" -eq 1 ]]
+	[[ "${#INSTALL_PUBLISH_RECORDS[@]}" -eq 1 ]]
+	rollback_install_publishes
+	grep -Eq -- 'rm -f.*/opt/blue-zone/data/frigate/\.env' "${BATS_TEST_TMPDIR}/install.calls"
+}
+
+@test "rollback_install_publishes:: reloads restored sysctl drop-in" {
+	SSH_TEST_E=0
+	export SSH_TEST_E
+	_setup_install_ssh
+	INSTALL_PUBLISH_RECORDS=(
+		$'/etc/sysctl.d/99-blue-zone-tailscale.conf\t/etc/sysctl.d/.blue-zone-backup.mock\tsysctl'
+	)
+
+	run rollback_install_publishes
+	[[ "${status}" -eq 0 ]]
+	grep -Eq -- 'sysctl -p.*/etc/sysctl.d/99-blue-zone-tailscale\.conf' "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "blue-zone install:: rejects unsupported service flags" {
@@ -210,6 +343,7 @@ setup() {
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"config/service/frigate/config.yaml"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]
+	[[ "${output}" == *"99-blue-zone-tailscale.conf"* ]]
 }
 
 @test "blue-zone install:: dry-run also stages local per-service override files" {
@@ -227,5 +361,6 @@ setup() {
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]
+	[[ "${output}" == *"99-blue-zone-tailscale.conf"* ]]
 	[[ "${output}" != *"config/service/frigate/config.yaml"* ]]
 }

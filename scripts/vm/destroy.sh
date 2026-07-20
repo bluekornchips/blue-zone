@@ -1,42 +1,16 @@
 #!/usr/bin/env bash
 #
 # Verify ownership and destroy one managed Proxmox guest.
+# Bundle scripts/remote/proxmox-config.sh ahead of this file for remote runs.
 #
 
+# config_value and friends come from the bundled proxmox-config module.
 VMID="${1:-}"
 EXPECTED_NAME="${2:-}"
 DETACH="${3:-false}"
 SNIPPETS_DIR="${SNIPPETS_DIR:-/var/lib/vz/snippets}"
 SNIPPET_NAME="blue-zone-vendor-${VMID}.yaml"
-
-config_value() {
-	local config="$1"
-	local key="$2"
-	local current_key
-	local line
-
-	while IFS= read -r line; do
-		[[ "${line}" == *": "* ]] || continue
-		current_key="${line%%: *}"
-		if [[ "${current_key}" == "${key}" ]]; then
-			printf '%s\n' "${line#*: }"
-			return 0
-		fi
-	done <<<"${config}"
-
-	return 0
-}
-
-config_has_managed_tag() {
-	local config="$1"
-	local tags
-	tags="$(config_value "${config}" tags)"
-	local normalized=";${tags//,/;};"
-
-	[[ "${normalized}" == *";blue-zone;"* ]]
-
-	return $?
-}
+VM_CONFIG_RESULT="${VM_CONFIG_RESULT-}"
 
 verify_ownership() {
 	local config="$1"
@@ -105,22 +79,18 @@ remove_vendor_snippet() {
 }
 
 main() {
-	local config
 	local query_status=0
-	config="$(qm config "${VMID}" 2>&1)" || query_status=$?
+	read_vm_config "${VMID}" || query_status=$?
+	if [[ "${query_status}" -eq 1 ]]; then
+		remove_vendor_snippet || return 1
+		return 0
+	fi
 	if [[ "${query_status}" -ne 0 ]]; then
-		case "${config}" in
-		*"does not exist"* | *"unable to find configuration file"*)
-			remove_vendor_snippet || return 1
-			return 0
-			;;
-		*)
-			echo "destroy.sh:: failed to query VMID ${VMID}" >&2
-			return 1
-			;;
-		esac
+		echo "destroy.sh:: failed to query VMID ${VMID}" >&2
+		return 1
 	fi
 
+	local config="${VM_CONFIG_RESULT}"
 	verify_ownership "${config}" || return 1
 	stop_guest || return 1
 	if [[ "${DETACH}" == "true" ]]; then

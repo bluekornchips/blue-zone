@@ -1,32 +1,24 @@
-# Local editor and agent state
+# Editor and agent local state
 .cursor/
 .agent/
 .vscode/
 
-# Secrets that must never enter the checkout
+# Secrets
 .env
 **/.env
 *.key
 *.pem
 *_ed25519
 *_ed25519.pub
-
-# Filled guest shell exports; keep the example tracked
 **/.blue-zone
-!config/service/frigate/.blue-zone.example
 
 # Local Compose overrides
 **/docker-compose.override.y*ml
 
-# Accidental operator config left in the checkout
-# Real operator tree lives under ~/blue-zone/
-#   ssh/ for shared managed guest keys
-#   vm/<vmid>/ for that guest's config.json, backup.json, and secrets
+# Operator files that must not land in the checkout
 config/vm.[0-9]*.json
 config/backup.json
-config/ssh/
 
-# Accidental local backup trees
-# Real backups belong under ~/blue-zone/backups/
+# Local trees
 backups/
 state/

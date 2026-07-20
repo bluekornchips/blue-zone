@@ -56,7 +56,9 @@ alias. The node-side script completes read-only preflight first:
 6. Validate cached image provenance.
 
 Only then may it download an image, create a marked template, clone a marked
-guest, write a snippet, attach a disk, and start the guest.
+guest, write a snippet, attach a disk, enable start-at-boot, and start the
+guest. New templates grow the cloud image by `DEFAULT_DISK_GB` and use lean
+template memory and core defaults from `config/default-values.sh`.
 
 Resources created during a failed run are tracked for cleanup. A data disk is
 detached before cleanup destroys a newly created guest. The provisioner never

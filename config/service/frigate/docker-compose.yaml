@@ -1,13 +1,15 @@
 services:
   frigate:
-    image: "${FRIGATE_IMAGE:-ghcr.io/blakeblackshear/frigate:stable}"
-    platform: linux/amd64
     container_name: frigate
+    image: ghcr.io/blakeblackshear/frigate:stable
     restart: unless-stopped
+    stop_grace_period: 30s
     shm_size: "512mb"
     environment:
       FRIGATE_CAMERA_1_URL: "${FRIGATE_CAMERA_1_URL:-}"
+      FRIGATE_CAMERA_1_SUB_URL: "${FRIGATE_CAMERA_1_SUB_URL:-}"
       FRIGATE_CAMERA_2_URL: "${FRIGATE_CAMERA_2_URL:-}"
+      FRIGATE_CAMERA_2_SUB_URL: "${FRIGATE_CAMERA_2_SUB_URL:-}"
     volumes:
       - /opt/blue-zone/data/frigate/config:/config
       - /opt/blue-zone/data/frigate/media:/media/frigate
@@ -16,19 +18,8 @@ services:
         target: /tmp/cache
         tmpfs:
           size: 1000000000
-    stop_grace_period: 30s
     ports:
       - "8971:8971"
       - "8554:8554"
       - "8555:8555/tcp"
       - "8555:8555/udp"
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - |-
-          test -f /dev/shm/.frigate-is-stopping && exit 0
-          curl --fail --silent --show-error http://127.0.0.1:5000/api/version >/dev/null || exit 1
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 60s

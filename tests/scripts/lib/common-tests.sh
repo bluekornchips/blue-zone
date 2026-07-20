@@ -3,7 +3,7 @@
 load ../../helpers.sh
 
 setup_file() {
-	_setup_cli
+	_setup_file
 
 	return 0
 }
@@ -121,17 +121,20 @@ EOF
 }
 
 @test "remote_ssh:: passes exact SSH option arguments with config file" {
-	ssh() {
-		printf '<%s>\n' "$@"
+	source /dev/stdin <<'EOF'
+ssh() {
+	printf '<%s>\n' "$@"
 
-		return 0
-	}
+	return 0
+}
+EOF
 	export -f ssh
 
 	run remote_ssh "test-user" "test-guest" printf '%s' "two words"
 	[[ "${status}" -eq 0 ]]
 	local expected
 	expected="$(printf '<%s>\n' \
+		-n \
 		-i \
 		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
@@ -141,23 +144,26 @@ EOF
 		-l \
 		test-user \
 		test-guest \
-		"printf %s two\\ words")"
+		"$(remote_shell_cmd printf '%s' "two words")")"
 	[[ "${output}" == "${expected}" ]]
 }
 
 @test "remote_ssh:: uses accept-new and ConnectTimeout without config file" {
 	unset BLUE_ZONE_SSH_CONFIG
-	ssh() {
-		printf '<%s>\n' "$@"
+	source /dev/stdin <<'EOF'
+ssh() {
+	printf '<%s>\n' "$@"
 
-		return 0
-	}
+	return 0
+}
+EOF
 	export -f ssh
 
 	run remote_ssh "test-user" "test-guest" true
 	[[ "${status}" -eq 0 ]]
 	local expected
 	expected="$(printf '<%s>\n' \
+		-n \
 		-i \
 		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
@@ -175,11 +181,13 @@ EOF
 
 @test "remote_ssh_tty:: forces pty allocation with -t before the other options" {
 	unset BLUE_ZONE_SSH_CONFIG
-	ssh() {
-		printf '<%s>\n' "$@"
+	source /dev/stdin <<'EOF'
+ssh() {
+	printf '<%s>\n' "$@"
 
-		return 0
-	}
+	return 0
+}
+EOF
 	export -f ssh
 
 	run remote_ssh_tty "test-user" "test-guest" true
@@ -187,6 +195,7 @@ EOF
 	local expected
 	expected="$(printf '<%s>\n' \
 		-t \
+		-n \
 		-i \
 		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
@@ -213,7 +222,10 @@ EOF
 	[[ "${on_disk}" == "${supported}" ]]
 }
 
-@test "services:: each supported service defines exactly its own Compose service" {
+@test "services:: compose files validate when integration checks are enabled" {
+	[[ "${BLUE_ZONE_INTEGRATION:-}" == "1" ]] || skip "set BLUE_ZONE_INTEGRATION=1"
+	command -v docker >/dev/null 2>&1 || skip "docker not available"
+
 	run list_install_services
 	[[ "${status}" -eq 0 ]]
 

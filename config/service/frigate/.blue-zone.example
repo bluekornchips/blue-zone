@@ -1,6 +1,0 @@
-# Copy this file to ~/blue-zone/vm/<vmid>/frigate/.env on the workstation,
-# fill credentials, then copy to the guest at /opt/blue-zone/data/frigate/.env.
-# Base URL only: host, port, credentials. config.yaml appends the main and
-# sub stream path segments, Reolink's h264Preview_01_main / _sub by default.
-export FRIGATE_CAMERA_1_URL='rtsp://user:password@camera-1.example.test'
-export FRIGATE_CAMERA_2_URL='rtsp://user:password@camera-2.example.test'

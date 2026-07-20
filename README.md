@@ -25,6 +25,8 @@ Proxmox node:
 - libguestfs-tools
 - jq
 
+Guest baseline is Debian 12 bookworm amd64 with Docker Compose on the guest.
+
 `pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
 Each alias must set `HostName` in SSH config. The Proxmox alias must connect as
 an account allowed to run `qm`. Guest work uses the configured guest account
@@ -59,10 +61,22 @@ cp config/backup.json.example "${home}/vm/100/backup.json"
 chmod 0600 "${home}/vm/100/config.json" "${home}/vm/100/backup.json"
 ```
 
+For a Tailscale exit-node guest, start from the lean example instead:
+
+```bash
+mkdir -p "${home}/vm/101"
+cp config/vm.exit.json.example "${home}/vm/101/config.json"
+chmod 0600 "${home}/vm/101/config.json"
+```
+
 Edit those copies. Set `pve_host` and `name` to OpenSSH `Host` aliases that
 define `HostName`, `User`, and `IdentityFile` in `~/.ssh/config`. Guest
 `ip` and `gateway` may still use documentation addresses such as
 `203.0.113.10`. Do not put operator config in the checkout.
+
+Managed guests start at boot (`onboot=1`). Template 9000 is baked lean: 1 GiB
+RAM, 1 core, and the cloud image grown by 8 GiB. An existing larger template
+is not resized; destroy and recreate that template if you want the new size.
 
 Example SSH config:
 
@@ -146,20 +160,19 @@ config/service/<name>/  # other service-specific files
 ```
 
 The examples include Forgejo, Frigate with two generic cameras, and Tailscale.
-Frigate defaults to CPU detect and software decode, sized for a couple of
-low-resolution cameras on an entry-level CPU. See the comments at the top of
-`config.yaml` and `docker-compose.yaml` for the switch to an NVIDIA GPU
-detector and decode once camera count or resolution outgrows CPU.
+Frigate uses the official standard `ghcr.io/blakeblackshear/frigate:stable`
+image and the basic Docker Compose layout from its installation guide.
 
 Workstation environment variables do not reach Compose over SSH. Each service
 Compose run uses that service's staging directory as the project directory, so
 a guest `.env` next to that service's compose file is loaded for that service.
 
-Frigate camera URLs are secrets. Install pushes every file below
-`~/blue-zone/vm/<vmid>/<service>/` onto the guest at the matching path below
-`/opt/blue-zone/data/<service>/`, so a filled `.env` there reaches the guest
-automatically on the next install. No local override directory means nothing
-extra is pushed for that service. Start from the tracked example:
+Install pushes every file below `~/blue-zone/vm/<vmid>/<service>/` onto the
+guest at the matching path below `/opt/blue-zone/data/<service>/`. No local
+override directory means nothing extra is pushed for that service.
+
+Frigate camera URLs are secrets. Copy the tracked example, fill one full RTSP
+URL per stream, then install:
 
 ```bash
 vmid=100
@@ -167,51 +180,65 @@ mkdir -p "${HOME}/blue-zone/vm/${vmid}/frigate"
 cp config/service/frigate/.env.example \
   "${HOME}/blue-zone/vm/${vmid}/frigate/.env"
 chmod 600 "${HOME}/blue-zone/vm/${vmid}/frigate/.env"
-# fill the generic camera URLs with private operator values
 ```
 
 ```bash
-FRIGATE_CAMERA_1_URL=rtsp://user:password@camera-1.example.test
-FRIGATE_CAMERA_2_URL=rtsp://user:password@camera-2.example.test
+FRIGATE_CAMERA_1_URL=rtsp://viewer:CHANGEME@cam1.example.test/stream
+FRIGATE_CAMERA_1_SUB_URL=rtsp://viewer:CHANGEME@cam1.example.test/stream_sub
+FRIGATE_CAMERA_2_URL=rtsp://viewer:CHANGEME@cam2.example.test/stream
+FRIGATE_CAMERA_2_SUB_URL=rtsp://viewer:CHANGEME@cam2.example.test/stream_sub
 ```
 
-Each var is the base URL only: host, port, credentials. `config.yaml` appends
-the main and sub stream path segments, since those are the only part that
-differs between a camera's two RTSP profiles. The tracked example uses
-Reolink's `h264Preview_01_main` / `h264Preview_01_sub`; edit both segments in
-`config.yaml` if your camera uses different names.
+Tracked `config.yaml` uses those env vars as-is. No path rewriting.
+It records both cameras continuously and leaves object detection off for a
+lightweight default. It connects to camera RTSP streams directly, with no
+go2rtc restream configuration.
 
 ```bash
 ./scripts/bin/blue-zone.sh install 100 --frigate --force
 ```
 
-Install always overwrites a destination file that already exists, such as a
-`.env` staged by an earlier install. Without `--force` it asks first, prompt
-on stderr, `y` or `yes` on stdin to proceed. `--force` skips that prompt.
+Install always overwrites a destination file that already exists. Without
+`--force` it asks first on stderr; answer `y` or `yes` on stdin to proceed.
+`--force` skips that prompt.
 
-Switching to the GPU path needs NVIDIA drivers plus nvidia-container-toolkit
-on the guest, and Proxmox GPU passthrough with KVM enabled for that VM.
-
-Frigate prints a random admin password to the container log on first boot,
-once. Use `make stop` to pause it and `make start` to resume that same
-container rather than creating a new one, so that first log, along with the
-rest of `make logs` history, survives a stop/start cycle. `make destroy`
-removes the container instead, so a later `make create` builds a fresh one
-and prints a new password, only reach for `destroy` when you actually want
-that. Log in as `admin` with the password from the first ever start, then set
-your own password under Settings > Users.
-
-Tailscale uses browser login, not a pre-auth key. Start the service, read the
-login URL from logs, open it, and approve the node:
+On first boot with no users, Frigate prints an admin password to the container
+log. Read it with:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 100 create tailscale
-./scripts/bin/blue-zone.sh compose 100 logs tailscale
+./scripts/bin/blue-zone.sh compose 100 logs frigate
 ```
 
-State under `/opt/blue-zone/data/tailscale` keeps the node signed in across
-restarts. The example uses host networking and adds `NET_ADMIN` plus
-`NET_RAW` so the container can manage the tunnel device.
+Log in as `admin` with that password, then set your own under Settings > Users.
+Tracked config keeps `auth.reset_admin_password: false` so later starts keep
+your password. Set it true only to recover a lost password, reinstall, recreate
+the container, read the new password from the log, then set it false again.
+
+Enable object detection only after adding suitable detector hardware. Frigate
+recommends bare-metal Debian for low-overhead hardware access.
+
+Tailscale uses browser login, not a pre-auth key. For an exit node, use the
+lean VM example, install only Tailscale, start it, log in from the container
+logs, then approve the exit node in the Tailscale admin console:
+
+```bash
+vmid=101
+home="${BLUE_ZONE_HOME:-${HOME}/blue-zone}"
+mkdir -p "${home}/vm/${vmid}/tailscale"
+cp config/vm.exit.json.example "${home}/vm/${vmid}/config.json"
+cp config/service/tailscale/.env.example \
+  "${home}/vm/${vmid}/tailscale/.env"
+# fill pve_host, name, guest_user, ip, and gateway
+./scripts/bin/blue-zone.sh vm "${vmid}"
+./scripts/bin/blue-zone.sh install "${vmid}" --tailscale --force
+./scripts/bin/blue-zone.sh compose "${vmid}" create tailscale
+./scripts/bin/blue-zone.sh compose "${vmid}" logs tailscale
+```
+
+Install stages IP forwarding under `/etc/sysctl.d/99-blue-zone-tailscale.conf`
+and applies it. Compose uses host networking, `TS_USERSPACE=false`, and
+`TS_EXTRA_ARGS` from the guest `.env`. State under
+`/opt/blue-zone/data/tailscale` keeps the node signed in across restarts.
 
 Install stages each selected service under `/opt/blue-zone/data/<name>/` on
 the guest, with `docker-compose.yaml` next to that service's data and config.

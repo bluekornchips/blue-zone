@@ -5,8 +5,8 @@
   "guest_user": "blue-zone",
   "storage": "local-lvm",
   "template": 9000,
-  "memory_mb": 4096,
-  "cores": 2,
+  "memory_mb": 2048,
+  "cores": 1,
   "data_disk": "",
   "ip": "",
   "gateway": ""

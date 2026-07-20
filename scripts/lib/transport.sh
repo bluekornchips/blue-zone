@@ -39,26 +39,6 @@ ssh_key_path() {
 	return 0
 }
 
-# Append optional -F BLUE_ZONE_SSH_CONFIG onto a named array.
-#
-# Inputs:
-# - $1: name of an existing bash array variable
-#
-# Side Effects:
-# - Appends -F and the config path when BLUE_ZONE_SSH_CONFIG is set
-#
-# Returns:
-# - 0 always
-append_ssh_config_file_flag() {
-	local array_name="$1"
-
-	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
-		eval "${array_name}+=(-F \"\${BLUE_ZONE_SSH_CONFIG}\")"
-	fi
-
-	return 0
-}
-
 # Resolve HostName for an OpenSSH Host alias via ssh -G.
 #
 # Inputs:
@@ -73,7 +53,10 @@ append_ssh_config_file_flag() {
 ssh_config_hostname() {
 	local alias="$1"
 	local ssh_args=()
-	append_ssh_config_file_flag ssh_args
+
+	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
+		ssh_args+=(-F "${BLUE_ZONE_SSH_CONFIG}")
+	fi
 
 	local line
 	line="$(ssh "${ssh_args[@]}" -G "${alias}" | grep '^hostname ' | head -n1)" || {
@@ -167,7 +150,7 @@ build_guest_ssh_args() {
 	key="$(ssh_key_path)" || return 1
 	GUEST_SSH_ARGS=(-i "${key}" -o BatchMode=yes)
 	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
-		append_ssh_config_file_flag GUEST_SSH_ARGS
+		GUEST_SSH_ARGS+=(-F "${BLUE_ZONE_SSH_CONFIG}")
 	else
 		GUEST_SSH_ARGS+=(
 			-o StrictHostKeyChecking=accept-new
@@ -230,31 +213,42 @@ reset_guest_known_hosts() {
 pve_ssh() {
 	local remote_cmd="$1"
 	local ssh_args=(-o BatchMode=yes -o ConnectTimeout=10)
-	append_ssh_config_file_flag ssh_args
 
-	# Caller supplies a pre-escaped remote command, so we expand on the client on purpose.
-	# shellcheck disable=SC2029
-	ssh "${ssh_args[@]}" "${PVE_HOST}" "${remote_cmd}"
+	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
+		ssh_args+=(-F "${BLUE_ZONE_SSH_CONFIG}")
+	fi
+
+	# Caller supplies a pre-escaped remote command; pipe so ssh does not see a client-expanded arg.
+	printf '%s
+' "${remote_cmd}" | ssh "${ssh_args[@]}" "${PVE_HOST}" bash -s
 
 	return $?
 }
 
-# Inputs, both variants:
+# Inputs for every public variant:
 # - $1: guest username
 # - $2: OpenSSH Host alias
 # - remaining args: remote command
 #
-# _remote_ssh_impl's $1 is "-t" to force pty allocation, or "" for none.
+# _remote_ssh_impl flags:
+# - $1: "-t" to force pty allocation, or "" for none
+# - $2: "none" adds ssh -n so the client does not steal caller stdin;
+#       "inherit" leaves stdin open for tee or a heredoc
+#
 # A pty makes remote progress output, such as docker pull/extract or apt
 # install, redraw on one line for a real terminal instead of one line per
-# update.
-# Skip it for any call whose stdout gets parsed, since a pty rewrites
-# line endings and can corrupt a captured value such as a mktemp path.
+# update. Skip it for any call whose stdout gets parsed, since a pty
+# rewrites line endings and can corrupt a captured value such as a mktemp
+# path.
+#
+# Default remote_ssh uses -n. Without it, ssh inside a while-read loop
+# drains the rest of that loop's input, which dropped later install files.
 _remote_ssh_impl() {
 	local tty_flag="$1"
-	local username="$2"
-	local host="$3"
-	shift 3
+	local stdin_mode="$2"
+	local username="$3"
+	local host="$4"
+	shift 4
 
 	validate_ssh_alias "${host}" || return 1
 	build_guest_ssh_args || return 1
@@ -265,6 +259,9 @@ _remote_ssh_impl() {
 	if [[ -n "${tty_flag}" ]]; then
 		ssh_cmd+=("${tty_flag}")
 	fi
+	if [[ "${stdin_mode}" == "none" ]]; then
+		ssh_cmd+=(-n)
+	fi
 	ssh_cmd+=("${GUEST_SSH_ARGS[@]}" -l "${username}" "${host}" "${remote_cmd}")
 	"${ssh_cmd[@]}"
 
@@ -272,7 +269,14 @@ _remote_ssh_impl() {
 }
 
 remote_ssh() {
-	_remote_ssh_impl "" "$@"
+	_remote_ssh_impl "" "none" "$@"
+
+	return $?
+}
+
+# Same as remote_ssh but keeps stdin open for the remote command.
+remote_ssh_stdin() {
+	_remote_ssh_impl "" "inherit" "$@"
 
 	return $?
 }
@@ -280,13 +284,21 @@ remote_ssh() {
 # Same as remote_ssh but forces pty allocation. Use only for commands whose
 # output is meant for a human to watch, never for output your caller parses.
 remote_ssh_tty() {
-	_remote_ssh_impl "-t" "$@"
+	_remote_ssh_impl "-t" "none" "$@"
 
 	return $?
 }
 
 guest_ssh() {
 	remote_ssh "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
+
+	return $?
+}
+
+# Feed a local file or heredoc to a remote command. Do not use inside a
+# while-read loop that shares the same stdin.
+guest_ssh_stdin() {
+	remote_ssh_stdin "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
 
 	return $?
 }

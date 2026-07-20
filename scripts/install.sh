@@ -4,23 +4,26 @@
 #
 
 DOCKER_READY="false"
+INSTALL_REMOTE_STAGE=""
+INSTALL_PUBLISH_RECORDS=()
 
 preflight_install_assets() {
 	local assets=("scripts/remote/docker.sh")
 	local asset_root="${INSTALL_ASSET_ROOT:-${REPO_ROOT}}"
 	local service
+	local asset
+
 	for service in "${SELECTED_PROGRAMS[@]}"; do
 		if ! is_install_service "${service}"; then
 			echo "preflight_install_assets:: unsupported service '${service}'" >&2
 			return 1
 		fi
-		assets+=("config/service/${service}/docker-compose.yaml")
-		if [[ "${service}" == "frigate" ]]; then
-			assets+=("config/service/frigate/config.yaml")
-		fi
+		while IFS= read -r asset; do
+			[[ -n "${asset}" ]] || continue
+			assets+=("${asset}")
+		done < <(service_tracked_assets "${service}")
 	done
 
-	local asset
 	for asset in "${assets[@]}"; do
 		if [[ ! -f "${asset_root}/${asset}" ]]; then
 			echo "preflight_install_assets:: missing ${asset_root}/${asset}" >&2
@@ -48,8 +51,10 @@ preflight_install_guest() {
 		return 1
 	fi
 
-	local check='for cmd in apt-get chmod dpkg install mktemp mv systemctl; do command -v "$cmd" >/dev/null || exit 1; done'
-	if ! guest_ssh sh -c "${check}"; then
+	# Expand on the guest, not the workstation.
+	if ! guest_ssh_stdin sh -s <<'EOF'; then
+for cmd in apt-get chmod dpkg install mktemp mv systemctl; do command -v "$cmd" >/dev/null || exit 1; done
+EOF
 		echo "preflight_install_guest:: guest lacks a Docker installer dependency" >&2
 		return 1
 	fi
@@ -78,7 +83,7 @@ stage_remote_temp() {
 		echo "stage_remote_temp:: guest returned an unsafe temporary path" >&2
 		return 1
 	fi
-	if ! guest_ssh tee "${remote_temp}" >/dev/null <"${local_source}"; then
+	if ! guest_ssh_stdin tee "${remote_temp}" >/dev/null <"${local_source}"; then
 		remove_remote_temp "${remote_temp}" >/dev/null 2>&1
 		return 1
 	fi
@@ -165,6 +170,197 @@ confirm_overwrite() {
 	esac
 }
 
+# Validate Tailscale sysctl content before host publish.
+#
+# Inputs:
+# - $1: local sysctl file path
+validate_tailscale_sysctl() {
+	local path="$1"
+
+	if [[ ! -f "${path}" ]]; then
+		echo "validate_tailscale_sysctl:: missing ${path}" >&2
+		return 1
+	fi
+	if ! grep -Eq '^[[:space:]]*net\.ipv4\.ip_forward[[:space:]]*=[[:space:]]*1[[:space:]]*$' "${path}"; then
+		echo "validate_tailscale_sysctl:: missing net.ipv4.ip_forward = 1" >&2
+		return 1
+	fi
+	if ! grep -Eq '^[[:space:]]*net\.ipv6\.conf\.all\.forwarding[[:space:]]*=[[:space:]]*1[[:space:]]*$' "${path}"; then
+		echo "validate_tailscale_sysctl:: missing net.ipv6.conf.all.forwarding = 1" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+# Record a published destination for later rollback.
+#
+# Inputs:
+# - $1: guest destination path
+# - $2: backup path when an existing file was replaced, or empty for new files
+# - $3: optional hook; use sysctl to re-apply the drop-in after restore
+install_record_publish() {
+	local destination="$1"
+	local backup="${2:-}"
+	local hook="${3:-}"
+
+	INSTALL_PUBLISH_RECORDS+=("${destination}"$'\t'"${backup}"$'\t'"${hook}")
+
+	return 0
+}
+
+# Undo one published destination. sysctl hooks reload the restored drop-in.
+_rollback_one_publish() {
+	local destination="$1"
+	local backup="$2"
+	local hook="$3"
+
+	if [[ -n "${backup}" ]]; then
+		if ! guest_ssh mv "${backup}" "${destination}"; then
+			echo "rollback_install_publishes:: failed to restore ${destination}" >&2
+			return 1
+		fi
+	else
+		if ! guest_ssh rm -f "${destination}"; then
+			echo "rollback_install_publishes:: failed to remove ${destination}" >&2
+			return 1
+		fi
+	fi
+
+	# Reload after restoring a prior drop-in. Skip when undo removed a new file.
+	if [[ "${hook}" == "sysctl" && -n "${backup}" ]]; then
+		guest_ssh sysctl -p "${destination}" >/dev/null 2>&1 || true
+	fi
+
+	return 0
+}
+
+# Restore files published earlier in this install run, newest first.
+rollback_install_publishes() {
+	local index
+	local record
+	local destination
+	local backup
+	local hook
+	local rest
+
+	for ((index = ${#INSTALL_PUBLISH_RECORDS[@]} - 1; index >= 0; index--)); do
+		record="${INSTALL_PUBLISH_RECORDS[index]}"
+		destination="${record%%$'\t'*}"
+		rest="${record#*$'\t'}"
+		backup="${rest%%$'\t'*}"
+		hook="${rest#*$'\t'}"
+		_rollback_one_publish "${destination}" "${backup}" "${hook}" || true
+	done
+	INSTALL_PUBLISH_RECORDS=()
+
+	return 0
+}
+
+remove_install_stage() {
+	if [[ -z "${INSTALL_REMOTE_STAGE}" ]]; then
+		return 0
+	fi
+	guest_ssh rm -rf "${INSTALL_REMOTE_STAGE}" >/dev/null 2>&1 || true
+	INSTALL_REMOTE_STAGE=""
+
+	return 0
+}
+
+# Publish one staged remote file to its final destination with backup and journal.
+#
+# Inputs:
+# - $1: remote staged file path
+# - $2: final guest destination
+# - $3: human-readable source label for logs
+# - $4: optional hook; sysctl loads the drop-in after publish
+#
+# Safety:
+# - Backs up an existing destination before replace
+# - On sysctl load failure, restores immediately and does not journal
+publish_staged_file() {
+	local staged="$1"
+	local destination="$2"
+	local source_label="$3"
+	local hook="${4:-}"
+	local destination_dir
+	destination_dir="$(dirname "${destination}")" || return 1
+	local backup=""
+
+	if guest_ssh test -e "${destination}"; then
+		confirm_overwrite "${destination}" || return 1
+		backup="$(guest_ssh mktemp "${destination_dir}/.blue-zone-backup.XXXXXX")" || return 1
+		case "${backup}" in
+		"${destination_dir}/"*)
+			;;
+		*)
+			echo "publish_staged_file:: backup path escaped destination directory" >&2
+			remove_remote_temp "${backup}" >/dev/null 2>&1
+			return 1
+			;;
+		esac
+		if ! guest_ssh mv "${destination}" "${backup}"; then
+			remove_remote_temp "${backup}" >/dev/null 2>&1
+			return 1
+		fi
+	fi
+
+	echo "copy_file:: ${source_label} -> ${GUEST_NAME}:${destination}"
+	if ! guest_ssh mv "${staged}" "${destination}"; then
+		if [[ -n "${backup}" ]]; then
+			guest_ssh mv "${backup}" "${destination}" >/dev/null 2>&1 || true
+		fi
+		return 1
+	fi
+
+	if [[ "${hook}" == "sysctl" ]]; then
+		# Load only this drop-in; avoid sysctl --system which reloads every file.
+		if ! guest_ssh sysctl -p "${destination}" >/dev/null; then
+			echo "publish_staged_file:: failed to apply sysctl ${destination}" >&2
+			_rollback_one_publish "${destination}" "${backup}" "sysctl" || true
+			return 1
+		fi
+	fi
+
+	install_record_publish "${destination}" "${backup}" "${hook}"
+
+	return 0
+}
+
+# Stage a local file onto the guest, then publish through the shared journal path.
+#
+# Inputs:
+# - $1: absolute local source path
+# - $2: guest destination path
+# - $3: human-readable source label
+# - $4: optional hook passed to publish_staged_file
+publish_local_file() {
+	local local_source="$1"
+	local destination="$2"
+	local source_label="$3"
+	local hook="${4:-}"
+	local destination_dir
+	local remote_temp
+
+	destination_dir="$(dirname "${destination}")" || return 1
+	remote_temp="$(stage_remote_temp \
+		"${local_source}" \
+		"${destination_dir}/.blue-zone-copy.XXXXXX")" || return 1
+	case "${remote_temp}" in
+	"${destination_dir}/"*)
+		;;
+	*)
+		echo "publish_local_file:: temporary path escaped destination directory" >&2
+		remove_remote_temp "${remote_temp}" >/dev/null 2>&1
+		return 1
+		;;
+	esac
+
+	publish_staged_file "${remote_temp}" "${destination}" "${source_label}" "${hook}"
+	return $?
+}
+
+# Copy one file onto the guest through the journaled publisher.
 copy_file() {
 	local source="$1"
 	local destination="$2"
@@ -187,40 +383,15 @@ copy_file() {
 		echo "copy_file:: dry-run; would copy ${source} to ${destination}"
 		return 0
 	fi
-	if guest_ssh test -e "${destination}"; then
-		confirm_overwrite "${destination}" || return 1
-	fi
 
-	local destination_dir
-	destination_dir="$(dirname "${destination}")" || return 1
-	local remote_temp
-	remote_temp="$(stage_remote_temp \
-		"${local_source}" \
-		"${destination_dir}/.blue-zone-copy.XXXXXX")" || return 1
-	case "${remote_temp}" in
-	"${destination_dir}/"*)
-		;;
-	*)
-		echo "copy_file:: temporary path escaped destination directory" >&2
-		remove_remote_temp "${remote_temp}" >/dev/null 2>&1
-		return 1
-		;;
-	esac
-
-	echo "copy_file:: ${source} -> ${GUEST_NAME}:${destination}"
-	if ! guest_ssh mv "${remote_temp}" "${destination}"; then
-		remove_remote_temp "${remote_temp}" >/dev/null 2>&1
-		return 1
-	fi
-
-	return 0
+	publish_local_file "${local_source}" "${destination}" "${source}" ""
+	return $?
 }
 
 # Push every local file below <blue-zone home>/vm/<vmid>/<name>/ onto the
 # guest at the matching relative path below /opt/blue-zone/data/<name>/.
-# This is how operator secrets such as a service .env reach the guest; there
-# is no local directory to walk when an operator has not created one, so
-# absence is not an error.
+# Uses the same journaled publisher as tracked assets so mid-run failure
+# can restore earlier override destinations.
 copy_local_overrides() {
 	local name="$1"
 	local vmid="$2"
@@ -241,34 +412,115 @@ copy_local_overrides() {
 	return 0
 }
 
-prepare_program() {
-	local name="$1"
-	local compose_destination
-	compose_destination="$(service_compose_path "${name}")" || return 1
+# Parse an install row: source|destination or source|destination|hook
+_parse_install_row() {
+	local pair="$1"
+	local rest
 
-	if ! is_install_service "${name}"; then
-		echo "prepare_program:: unsupported service '${name}'" >&2
+	INSTALL_ROW_SOURCE="${pair%%|*}"
+	rest="${pair#*|}"
+	if [[ "${rest}" == *'|'* ]]; then
+		INSTALL_ROW_DESTINATION="${rest%%|*}"
+		INSTALL_ROW_HOOK="${rest#*|}"
+	else
+		INSTALL_ROW_DESTINATION="${rest}"
+		INSTALL_ROW_HOOK=""
+	fi
+
+	return 0
+}
+
+# Upload every tracked service file into the remote stage tree.
+stage_selected_services() {
+	local service
+	local pair
+	local local_source
+	local relative
+	local staged_path
+	local staged_dir
+
+	INSTALL_REMOTE_STAGE="$(guest_ssh mktemp -d /tmp/blue-zone-install.XXXXXX)" || return 1
+	if [[ "${INSTALL_REMOTE_STAGE}" != /* || "${INSTALL_REMOTE_STAGE}" =~ [[:cntrl:]] ]]; then
+		echo "stage_selected_services:: guest returned an unsafe stage path" >&2
+		INSTALL_REMOTE_STAGE=""
 		return 1
 	fi
 
-	case "${name}" in
-	frigate)
-		ensure_dirs \
-			"/opt/blue-zone/data/frigate/config" \
-			"/opt/blue-zone/data/frigate/media" \
-			"$(dirname "${compose_destination}")" || return 1
-		copy_file "config/service/frigate/docker-compose.yaml" "${compose_destination}" || return 1
-		copy_file \
-			"config/service/frigate/config.yaml" \
-			"/opt/blue-zone/data/frigate/config/config.yaml" || return 1
-		;;
-	*)
-		ensure_dirs \
-			"/opt/blue-zone/data/${name}" \
-			"$(dirname "${compose_destination}")" || return 1
-		copy_file "config/service/${name}/docker-compose.yaml" "${compose_destination}" || return 1
-		;;
-	esac
+	for service in "${SELECTED_PROGRAMS[@]}"; do
+		local dirs=()
+		local dir
+		while IFS= read -r dir; do
+			[[ -n "${dir}" ]] || continue
+			dirs+=("${dir}")
+		done < <(service_guest_dirs "${service}")
+		ensure_dirs "${dirs[@]}" || return 1
+
+		while IFS= read -r pair; do
+			[[ -n "${pair}" ]] || continue
+			_parse_install_row "${pair}"
+			local_source="${REPO_ROOT}/${INSTALL_ROW_SOURCE}"
+			if [[ "${INSTALL_ROW_HOOK}" == "sysctl" ]]; then
+				validate_tailscale_sysctl "${local_source}" || return 1
+			fi
+			relative="${INSTALL_ROW_DESTINATION#/}"
+			staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
+			staged_dir="$(dirname "${staged_path}")" || return 1
+			guest_ssh mkdir -p "${staged_dir}" || return 1
+			if ! guest_ssh_stdin tee "${staged_path}" >/dev/null <"${local_source}"; then
+				echo "stage_selected_services:: failed to stage ${INSTALL_ROW_SOURCE}" >&2
+				return 1
+			fi
+		done < <(service_install_files "${service}")
+	done
+
+	return 0
+}
+
+# Move staged trees into final destinations for every selected service.
+publish_selected_services() {
+	local service
+	local pair
+	local relative
+	local staged_path
+
+	for service in "${SELECTED_PROGRAMS[@]}"; do
+		while IFS= read -r pair; do
+			[[ -n "${pair}" ]] || continue
+			_parse_install_row "${pair}"
+			relative="${INSTALL_ROW_DESTINATION#/}"
+			staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
+			publish_staged_file \
+				"${staged_path}" \
+				"${INSTALL_ROW_DESTINATION}" \
+				"${INSTALL_ROW_SOURCE}" \
+				"${INSTALL_ROW_HOOK}" || return 1
+		done < <(service_install_files "${service}")
+	done
+
+	return 0
+}
+
+dry_run_prepare_program() {
+	local name="$1"
+	local dirs=()
+	local dir
+	local pair
+
+	while IFS= read -r dir; do
+		[[ -n "${dir}" ]] || continue
+		dirs+=("${dir}")
+	done < <(service_guest_dirs "${name}")
+	ensure_dirs "${dirs[@]}" || return 1
+
+	while IFS= read -r pair; do
+		[[ -n "${pair}" ]] || continue
+		_parse_install_row "${pair}"
+		if [[ "${INSTALL_ROW_HOOK}" == "sysctl" ]]; then
+			validate_tailscale_sysctl "${REPO_ROOT}/${INSTALL_ROW_SOURCE}" || return 1
+			dry_run_note "prepare_program" "would apply ${INSTALL_ROW_DESTINATION}" || true
+		fi
+		copy_file "${INSTALL_ROW_SOURCE}" "${INSTALL_ROW_DESTINATION}" || return 1
+	done < <(service_install_files "${name}")
 
 	copy_local_overrides "${name}" "${GUEST_VMID}"
 
@@ -276,14 +528,56 @@ prepare_program() {
 }
 
 run_install() {
+	if [[ "${#SELECTED_PROGRAMS[@]}" -eq 0 ]]; then
+		echo "run_install:: select at least one service" >&2
+		return 1
+	fi
+
 	preflight_install_assets || return 1
 	preflight_install_guest || return 1
 	ensure_docker || return 1
 
+	if [[ "${DRY_RUN}" == "true" ]]; then
+		local service
+		for service in "${SELECTED_PROGRAMS[@]}"; do
+			dry_run_prepare_program "${service}" || return 1
+		done
+		return 0
+	fi
+
+	INSTALL_PUBLISH_RECORDS=()
+	if ! stage_selected_services; then
+		remove_install_stage
+		return 1
+	fi
+	if ! publish_selected_services; then
+		rollback_install_publishes
+		remove_install_stage
+		return 1
+	fi
+
 	local service
 	for service in "${SELECTED_PROGRAMS[@]}"; do
-		prepare_program "${service}" || return 1
+		if ! copy_local_overrides "${service}" "${GUEST_VMID}"; then
+			rollback_install_publishes
+			remove_install_stage
+			return 1
+		fi
 	done
+
+	remove_install_stage
+	# Drop backup files kept only for rollback after a full success.
+	local record
+	local backup
+	local rest
+	for record in "${INSTALL_PUBLISH_RECORDS[@]}"; do
+		rest="${record#*$'\t'}"
+		backup="${rest%%$'\t'*}"
+		if [[ -n "${backup}" ]]; then
+			remove_remote_temp "${backup}" >/dev/null 2>&1 || true
+		fi
+	done
+	INSTALL_PUBLISH_RECORDS=()
 
 	return 0
 }

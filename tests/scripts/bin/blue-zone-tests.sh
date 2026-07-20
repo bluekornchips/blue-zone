@@ -3,7 +3,7 @@
 load ../../helpers.sh
 
 setup_file() {
-	_setup_cli
+	_setup_file
 
 	return 0
 }
