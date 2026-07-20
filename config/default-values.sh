@@ -35,4 +35,4 @@ DEFAULT_MEMORY_MB=4096
 DEFAULT_CORES=2
 
 # scripts/lib/services.sh
-DEFAULT_SERVICE_STAGING_DIR=/opt/blue-zone/service
+DEFAULT_SERVICE_STAGING_DIR=/opt/blue-zone/data

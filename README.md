@@ -157,7 +157,7 @@ Compose run uses that service's staging directory as the project directory, so
 a guest `.env` next to that service's compose file is loaded for that service.
 
 Frigate camera URLs are secrets. Put them on the guest at
-`/opt/blue-zone/service/frigate/.env`:
+`/opt/blue-zone/data/frigate/.env`:
 
 ```bash
 FRIGATE_CAMERA_1_URL=rtsp://camera-1.example.test/stream
@@ -176,11 +176,12 @@ State under `/opt/blue-zone/data/tailscale` keeps the node signed in across
 restarts. The example uses host networking and adds `NET_ADMIN` plus
 `NET_RAW` so the container can manage the tunnel device.
 
-Install stages each selected service's own Compose file under
-`/opt/blue-zone/service/<name>/docker-compose.yaml` on the guest. The
-`compose` command starts or stops every installed service, or starts, stops,
-or tails one named service, through the same SSH transport as other guest
-work. `compose logs` needs a service name.
+Install stages each selected service under `/opt/blue-zone/data/<name>/` on
+the guest, with `docker-compose.yaml` next to that service's data and config.
+The home symlink `~/blue-zone` points at that same tree. The `compose`
+command starts or stops every installed service, or starts, stops, or tails
+one named service, through the same SSH transport as other guest work.
+`compose logs` needs a service name.
 
 Make targets route to the CLI:
 

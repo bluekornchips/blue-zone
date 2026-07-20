@@ -134,8 +134,8 @@ _assert_all_service_compose_flags() {
 	local service
 
 	while IFS= read -r service; do
-		[[ "${output_text}" == *"--project-directory /opt/blue-zone/service/${service}"* ]] || return 1
-		[[ "${output_text}" == *"-f /opt/blue-zone/service/${service}/docker-compose.yaml"* ]] || return 1
+		[[ "${output_text}" == *"--project-directory /opt/blue-zone/data/${service}"* ]] || return 1
+		[[ "${output_text}" == *"-f /opt/blue-zone/data/${service}/docker-compose.yaml"* ]] || return 1
 	done < <(list_install_services)
 
 	return 0

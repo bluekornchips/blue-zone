@@ -46,7 +46,7 @@ setup() {
 			return 1
 		fi
 		if [[ "$*" == *"mktemp"* ]]; then
-			printf '/opt/blue-zone/service/forgejo/.blue-zone-copy.mock\n'
+			printf '/opt/blue-zone/data/forgejo/.blue-zone-copy.mock\n'
 		fi
 
 		return 0
@@ -55,7 +55,7 @@ setup() {
 
 	run copy_file \
 		"config/service/forgejo/docker-compose.yaml" \
-		"/opt/blue-zone/service/forgejo/docker-compose.yaml"
+		"/opt/blue-zone/data/forgejo/docker-compose.yaml"
 	[[ "${status}" -eq 0 ]]
 	grep -Fq -- "mktemp" "${INSTALL_CALLS}"
 	grep -Fq -- "tee" "${INSTALL_CALLS}"

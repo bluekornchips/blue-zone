@@ -27,8 +27,8 @@ setup() {
 	run run_compose up forgejo
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"sudo -n docker compose"* ]]
-	[[ "${output}" == *"--project-directory /opt/blue-zone/service/forgejo"* ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/forgejo/docker-compose.yaml"* ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/data/forgejo"* ]]
+	[[ "${output}" == *"-f /opt/blue-zone/data/forgejo/docker-compose.yaml"* ]]
 	[[ "${output}" == *"up -d forgejo"* ]]
 	[[ "${output}" != *"frigate"* ]]
 }
@@ -72,7 +72,7 @@ setup() {
 
 	_run_entry compose 100 logs frigate
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"--project-directory /opt/blue-zone/service/frigate"* ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/data/frigate"* ]]
 	[[ "${output}" == *"logs --follow"* ]]
 }
 
@@ -81,7 +81,7 @@ setup() {
 
 	_run_entry compose 100 up tailscale
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"--project-directory /opt/blue-zone/service/tailscale"* ]]
-	[[ "${output}" == *"-f /opt/blue-zone/service/tailscale/docker-compose.yaml"* ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/data/tailscale"* ]]
+	[[ "${output}" == *"-f /opt/blue-zone/data/tailscale/docker-compose.yaml"* ]]
 	[[ "${output}" == *"up -d tailscale"* ]]
 }
