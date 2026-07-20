@@ -1,90 +1,98 @@
 #!/usr/bin/env bash
 #
-# XDG paths and VM configuration loading.
+# Workstation paths and VM configuration loading.
 #
 
 source "${BASH_SOURCE%/*}/../../config/default-values.sh"
 source "${BASH_SOURCE%/*}/validate.sh"
 
-blue_zone_config_home() {
+# Resolve the workstation blue-zone home directory.
+#
+# Layout:
+#   <home>/ssh/                 shared managed guest keys
+#   <home>/backups/<epoch>/     completed backup runs
+#   <home>/vm/<vmid>/config.json
+#   <home>/vm/<vmid>/backup.json
+#
+# Override with BLUE_ZONE_HOME. LOCAL_CONFIG_DIR is a second override used by
+# tests to point at an isolated directory.
+blue_zone_home() {
 	local home
 
-	if [[ -n "${BLUE_ZONE_CONFIG_HOME:-}" ]]; then
-		home="${BLUE_ZONE_CONFIG_HOME}"
-	elif [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
-		home="${XDG_CONFIG_HOME}/blue-zone"
+	if [[ -n "${BLUE_ZONE_HOME:-}" ]]; then
+		home="${BLUE_ZONE_HOME}"
+	elif [[ -n "${LOCAL_CONFIG_DIR:-}" ]]; then
+		home="${LOCAL_CONFIG_DIR}"
 	elif [[ -n "${HOME:-}" ]]; then
-		home="${HOME}/.config/blue-zone"
+		home="${HOME}/blue-zone"
 	else
-		echo "blue_zone_config_home:: HOME or a config override is required" >&2
+		echo "blue_zone_home:: HOME or a blue-zone home override is required" >&2
 		return 1
 	fi
 
-	validate_absolute_path "config home" "${home}" || return 1
+	validate_absolute_path "blue-zone home" "${home}" || return 1
 	printf '%s' "${home}"
 
 	return 0
 }
 
-blue_zone_state_home() {
+# Directory for one guest under the workstation tree.
+vm_dir() {
+	local vmid="$1"
 	local home
 
-	if [[ -n "${BLUE_ZONE_STATE_HOME:-}" ]]; then
-		home="${BLUE_ZONE_STATE_HOME}"
-	elif [[ -n "${XDG_STATE_HOME:-}" ]]; then
-		home="${XDG_STATE_HOME}/blue-zone"
-	elif [[ -n "${HOME:-}" ]]; then
-		home="${HOME}/.local/state/blue-zone"
-	else
-		echo "blue_zone_state_home:: HOME or a state override is required" >&2
-		return 1
-	fi
-
-	validate_absolute_path "state home" "${home}" || return 1
-	printf '%s' "${home}"
+	validate_vmid "${vmid}" || return 1
+	home="$(blue_zone_home)" || return 1
+	printf '%s/vm/%s' "${home}" "${vmid}"
 
 	return 0
 }
 
-vm_config_dir() {
-	if [[ -n "${LOCAL_CONFIG_DIR:-}" ]]; then
-		validate_absolute_path "VM config directory" "${LOCAL_CONFIG_DIR}" || return 1
-		printf '%s' "${LOCAL_CONFIG_DIR}"
-	else
-		blue_zone_config_home
-	fi
+vm_config_path() {
+	local vmid="$1"
+	local dir
 
-	return $?
+	dir="$(vm_dir "${vmid}")" || return 1
+	printf '%s/config.json' "${dir}"
+
+	return 0
 }
 
 backup_config_path() {
 	local dir
+	local vmid
 
 	if [[ -n "${TARGETS_DIR:-}" ]]; then
 		dir="${TARGETS_DIR}"
-	else
-		dir="$(blue_zone_config_home)" || return 1
+		validate_absolute_path "backup config directory" "${dir}" || return 1
+		printf '%s/backup.json' "${dir}"
+		return 0
 	fi
-	validate_absolute_path "backup config directory" "${dir}" || return 1
+
+	vmid="${GUEST_VMID:-}"
+	if [[ -z "${vmid}" ]]; then
+		echo "backup_config_path:: GUEST_VMID is required when TARGETS_DIR is unset" >&2
+		return 1
+	fi
+	dir="$(vm_dir "${vmid}")" || return 1
 	printf '%s/backup.json' "${dir}"
 
 	return 0
 }
 
 default_backups_dir() {
-	local state_home
-	state_home="$(blue_zone_state_home)" || return 1
-	printf '%s/backups' "${state_home}"
+	local home
+	home="$(blue_zone_home)" || return 1
+	printf '%s/backups' "${home}"
 
 	return 0
 }
 
-# Load one VM configuration from vm.<vmid>.json.
+# Load one VM configuration from vm/<vmid>/config.json.
 load_local_config() {
 	local vmid="$1"
-	local dir
-	dir="$(vm_config_dir)" || return 1
-	local config="${dir}/vm.${vmid}.json"
+	local config
+	config="$(vm_config_path "${vmid}")" || return 1
 
 	validate_vmid "${vmid}" || return 1
 	if [[ ! -f "${config}" ]]; then

@@ -8,14 +8,10 @@ service data before relying on it.
 Each completed run is below:
 
 ```text
-<state home>/backups/<epoch>/
+~/blue-zone/backups/<epoch>/
 ```
 
-The default state home ends in `blue-zone`, so the actual default is:
-
-```text
-${XDG_STATE_HOME:-$HOME/.local/state}/blue-zone/backups/<epoch>/
-```
+Set `BLUE_ZONE_HOME` or `BACKUPS_DIR` to replace that path.
 
 Contents:
 
@@ -31,7 +27,7 @@ Staging directories ending in `.partial` are incomplete and must not be used.
 
 ```bash
 epoch="${BACKUP_EPOCH:?set BACKUP_EPOCH to the backup epoch}"
-backup_run="${BLUE_ZONE_STATE_HOME:-${XDG_STATE_HOME:-${HOME}/.local/state}/blue-zone}/backups/${epoch}"
+backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/blue-zone}/backups}/${epoch}"
 jq . "${backup_run}/manifest.json"
 ```
 
@@ -50,7 +46,7 @@ Do not restore from a run with a missing or invalid manifest.
 2. Stop the stack:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 100 down
+./scripts/bin/blue-zone.sh compose 100 stop
 ```
 
 3. Preview each transfer. This example restores Forgejo:
@@ -71,7 +67,7 @@ rsync -an --delete \
 6. Start the required service:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 100 up forgejo
+./scripts/bin/blue-zone.sh compose 100 start forgejo
 ```
 
 7. Check container health and application data before reopening access.

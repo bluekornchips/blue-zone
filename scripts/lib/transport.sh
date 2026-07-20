@@ -11,16 +11,18 @@
 # Returns:
 # - 0 when a path is resolved
 # - 1 when HOME is missing or the path is invalid
+# Shared managed guest keys live under <blue-zone home>/ssh/.
+# Put a key under vm/<vmid>/ssh/ only when that key is for one guest, then
+# point OpenSSH IdentityFile there or set SSH_KEYS_DIR for that run.
 blue_zone_ssh_keys_home() {
 	local keys_dir
+	local home
 
 	if [[ -n "${SSH_KEYS_DIR:-}" ]]; then
 		keys_dir="${SSH_KEYS_DIR}"
-	elif [[ -n "${HOME:-}" ]]; then
-		keys_dir="${HOME}/.ssh/blue-zone"
 	else
-		echo "blue_zone_ssh_keys_home:: HOME or SSH_KEYS_DIR is required" >&2
-		return 1
+		home="$(blue_zone_home)" || return 1
+		keys_dir="${home}/ssh"
 	fi
 	validate_absolute_path "SSH key directory" "${keys_dir}" || return 1
 	printf '%s' "${keys_dir}"
@@ -237,23 +239,60 @@ pve_ssh() {
 	return $?
 }
 
-remote_ssh() {
-	local username="$1"
-	local host="$2"
-	shift 2
+# Inputs, both variants:
+# - $1: guest username
+# - $2: OpenSSH Host alias
+# - remaining args: remote command
+#
+# _remote_ssh_impl's $1 is "-t" to force pty allocation, or "" for none.
+# A pty makes remote progress output, such as docker pull/extract or apt
+# install, redraw on one line for a real terminal instead of one line per
+# update.
+# Skip it for any call whose stdout gets parsed, since a pty rewrites
+# line endings and can corrupt a captured value such as a mktemp path.
+_remote_ssh_impl() {
+	local tty_flag="$1"
+	local username="$2"
+	local host="$3"
+	shift 3
 
 	validate_ssh_alias "${host}" || return 1
 	build_guest_ssh_args || return 1
 	local remote_cmd
 	remote_cmd="$(remote_shell_cmd "$@")" || return 1
 
-	ssh "${GUEST_SSH_ARGS[@]}" -l "${username}" "${host}" "${remote_cmd}"
+	local ssh_cmd=(ssh)
+	if [[ -n "${tty_flag}" ]]; then
+		ssh_cmd+=("${tty_flag}")
+	fi
+	ssh_cmd+=("${GUEST_SSH_ARGS[@]}" -l "${username}" "${host}" "${remote_cmd}")
+	"${ssh_cmd[@]}"
+
+	return $?
+}
+
+remote_ssh() {
+	_remote_ssh_impl "" "$@"
+
+	return $?
+}
+
+# Same as remote_ssh but forces pty allocation. Use only for commands whose
+# output is meant for a human to watch, never for output your caller parses.
+remote_ssh_tty() {
+	_remote_ssh_impl "-t" "$@"
 
 	return $?
 }
 
 guest_ssh() {
 	remote_ssh "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
+
+	return $?
+}
+
+guest_ssh_tty() {
+	remote_ssh_tty "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
 
 	return $?
 }

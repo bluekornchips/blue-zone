@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Compatibility entrypoint for shared helpers.
+# Shared entrypoint that sources config and transport helpers and defines
+# small CLI helpers used across scripts.
 #
 
 source "${BASH_SOURCE%/*}/config.sh"

@@ -20,7 +20,9 @@ _compose_service_cmd() {
 	local project_dir
 	project_dir="$(dirname "${compose_file}")"
 
-	guest_ssh docker compose \
+	# guest_ssh_tty forces a pty so pull/extract progress redraws on one line
+	# in a real terminal instead of flooding it with one line per update.
+	guest_ssh_tty docker compose \
 		--project-directory "${project_dir}" \
 		-f "${compose_file}" \
 		"$@"
@@ -39,7 +41,7 @@ run_compose() {
 
 	local name
 	case "${action}" in
-	up)
+	create)
 		if [[ -n "${service}" ]]; then
 			_compose_service_cmd "${service}" up -d "${service}" || return 1
 		else
@@ -48,14 +50,36 @@ run_compose() {
 			done
 		fi
 		;;
-	down)
+	destroy)
 		if [[ -n "${service}" ]]; then
-			echo "run_compose:: down does not accept a service" >&2
-			return 1
+			_compose_service_cmd "${service}" down || return 1
+		else
+			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
+				_compose_service_cmd "${name}" down || return 1
+			done
 		fi
-		for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
-			_compose_service_cmd "${name}" down || return 1
-		done
+		;;
+	start)
+		if [[ -n "${service}" ]]; then
+			_compose_service_cmd "${service}" start "${service}" || return 1
+		else
+			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
+				_compose_service_cmd "${name}" start || return 1
+			done
+		fi
+		;;
+	stop)
+		# Keeps the container instead of removing it, so a later start or
+		# create reuses it rather than creating a new one. Keeps first-boot
+		# state that only prints once, such as Frigate's generated admin
+		# password, and keeps prior `docker compose logs` history.
+		if [[ -n "${service}" ]]; then
+			_compose_service_cmd "${service}" stop || return 1
+		else
+			for name in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
+				_compose_service_cmd "${name}" stop || return 1
+			done
+		fi
 		;;
 	logs)
 		if [[ -z "${service}" ]]; then
@@ -65,7 +89,7 @@ run_compose() {
 		_compose_service_cmd "${service}" logs --follow || return 1
 		;;
 	*)
-		echo "run_compose:: action must be up, down, or logs" >&2
+		echo "run_compose:: action must be create, destroy, start, stop, or logs" >&2
 		return 1
 		;;
 	esac

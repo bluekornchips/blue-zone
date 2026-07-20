@@ -81,6 +81,32 @@ wait_guest_ssh() {
 	return 1
 }
 
+# Block until cloud-init finishes on a guest that is already reachable over
+# SSH. SSH comes up early in boot, before cloud-init's package installs,
+# such as qemu-guest-agent, run and release the dpkg lock. A caller that
+# runs its own apt-get right after wait_guest_ssh, such as install.sh's
+# Docker install, can otherwise race that lock for minutes.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the guest
+#
+# Reads environment:
+# - GUEST_USER
+#
+# Returns:
+# - 0 once cloud-init reports done, 1 once it reports an error
+wait_cloud_init() {
+	local host="$1"
+
+	echo "wait_cloud_init:: wait for cloud-init to finish on ${host}"
+	if ! remote_ssh "${GUEST_USER}" "${host}" cloud-init status --wait; then
+		echo "wait_cloud_init:: cloud-init reported an error" >&2
+		return 1
+	fi
+
+	return 0
+}
+
 run_vm() {
 	local provision="${REPO_ROOT}/scripts/vm/${GUEST_TYPE}/provision.sh"
 
@@ -137,6 +163,7 @@ run_vm() {
 	echo "run_vm:: provision finished for SSH alias ${GUEST_NAME}"
 	reset_guest_known_hosts "${GUEST_NAME}" || return 1
 	wait_guest_ssh "${GUEST_NAME}" || return 1
+	wait_cloud_init "${GUEST_NAME}" || return 1
 	echo "run_vm:: managed guest is ready as SSH alias ${GUEST_NAME}"
 
 	return 0

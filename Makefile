@@ -12,7 +12,7 @@ ALL := $(shell find scripts config tests -type f -name '*.sh' | sort)
 .DEFAULT_GOAL := check
 
 .PHONY: check lint test format-check
-.PHONY: run up down logs
+.PHONY: run create destroy start stop logs
 
 check: format-check lint test
 
@@ -28,11 +28,17 @@ test:
 run:
 	@$(BZ) $(ARGS)
 
-up:
-	@$(BZ) compose "$(VMID)" up $(if $(strip $(SERVICE)),"$(SERVICE)")
+create:
+	@$(BZ) compose "$(VMID)" create $(if $(strip $(SERVICE)),"$(SERVICE)")
 
-down:
-	@$(BZ) compose "$(VMID)" down
+destroy:
+	@$(BZ) compose "$(VMID)" destroy $(if $(strip $(SERVICE)),"$(SERVICE)")
+
+start:
+	@$(BZ) compose "$(VMID)" start $(if $(strip $(SERVICE)),"$(SERVICE)")
+
+stop:
+	@$(BZ) compose "$(VMID)" stop $(if $(strip $(SERVICE)),"$(SERVICE)")
 
 logs:
 	@if [ -z "$(strip $(SERVICE))" ]; then \

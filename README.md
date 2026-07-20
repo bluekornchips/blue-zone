@@ -14,6 +14,7 @@ Workstation:
 - jq
 - OpenSSH
 - rsync
+- find
 - Docker with the Compose plugin for validation
 - Bats, ShellCheck, and shfmt for development
 
@@ -31,23 +32,31 @@ with passwordless remote `sudo -n`.
 
 ## Private configuration
 
-The default config directory is:
+The default workstation tree is:
 
 ```text
-${XDG_CONFIG_HOME:-$HOME/.config}/blue-zone
+~/blue-zone/
+  ssh/blue-zone_ed25519
+  ssh/blue-zone_ed25519.pub
+  backups/<epoch>/
+  vm/<vmid>/config.json
+  vm/<vmid>/backup.json
 ```
 
-Set `BLUE_ZONE_CONFIG_HOME` to replace it. VM files use the name
-`vm.<vmid>.json`. The backup path list is `backup.json`.
+Set `BLUE_ZONE_HOME` to replace `~/blue-zone`. Shared managed guest keys live
+under `<home>/ssh/`. Put a key under `vm/<vmid>/ssh/` only when that key is for
+one guest, then point OpenSSH `IdentityFile` there. Each guest keeps
+`config.json` and `backup.json` in its own directory. Backup runs land under
+`<home>/backups/<epoch>/`.
 
 Create config from the public examples:
 
 ```bash
-config_home="${BLUE_ZONE_CONFIG_HOME:-${XDG_CONFIG_HOME:-${HOME}/.config}/blue-zone}"
-mkdir -p "${config_home}"
-cp config/vm.json.example "${config_home}/vm.100.json"
-cp config/backup.json.example "${config_home}/backup.json"
-chmod 0600 "${config_home}/vm.100.json" "${config_home}/backup.json"
+home="${BLUE_ZONE_HOME:-${HOME}/blue-zone}"
+mkdir -p "${home}/ssh" "${home}/vm/100"
+cp config/vm.json.example "${home}/vm/100/config.json"
+cp config/backup.json.example "${home}/vm/100/backup.json"
+chmod 0600 "${home}/vm/100/config.json" "${home}/vm/100/backup.json"
 ```
 
 Edit those copies. Set `pve_host` and `name` to OpenSSH `Host` aliases that
@@ -66,33 +75,20 @@ Host pve-node
 Host guest-node
   HostName 203.0.113.50
   User blue-zone
-  IdentityFile ~/.ssh/blue-zone/blue-zone_ed25519
+  IdentityFile ~/blue-zone/ssh/blue-zone_ed25519
 ```
 
-If you still have an old `config/targets/vm.<vmid>.json` copy, move it to the
-XDG config directory and delete the checkout copy before publishing.
-
-The generated guest key defaults to:
+The generated shared guest key defaults to:
 
 ```text
-~/.ssh/blue-zone/blue-zone_ed25519
+~/blue-zone/ssh/blue-zone_ed25519
 ```
 
 `SSH_KEYS_DIR` can override that directory for tests and controlled automation.
+`BACKUPS_DIR` can override the backup output directory.
 
-## State and backups
-
-The default state directory is:
-
-```text
-${XDG_STATE_HOME:-$HOME/.local/state}/blue-zone
-```
-
-Set `BLUE_ZONE_STATE_HOME` to replace it. Backups are written under
-`<state home>/backups/<epoch>/`. Every completed backup contains
-`manifest.json` with the epoch and source paths.
-
-See [docs/restore.md](docs/restore.md) before relying on a backup.
+Every completed backup contains `manifest.json` with the epoch and source
+paths. See [docs/restore.md](docs/restore.md) before relying on a backup.
 
 ## Commands
 
@@ -109,7 +105,7 @@ Run changes:
 ```bash
 ./scripts/bin/blue-zone.sh vm 100
 ./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --tailscale
-./scripts/bin/blue-zone.sh compose 100 up
+./scripts/bin/blue-zone.sh compose 100 create
 ./scripts/bin/blue-zone.sh compose 100 logs frigate
 ./scripts/bin/blue-zone.sh backup 100
 ```
@@ -124,8 +120,8 @@ Destroy checks the exact configured name, the `blue-zone` tag, and template
 status on the node. A missing guest is success. Query errors, unmanaged guests,
 name mismatches, and templates fail closed.
 
-Guests and templates created by older revisions may lack the managed tag. This
-tool will not adopt them. Audit and migrate such resources manually before use.
+Guests and templates without the managed tag are never adopted. Audit and
+handle such resources by hand before use.
 
 `--force` runs the same guarded destroy before provisioning. It cannot target
 a second VMID.
@@ -149,26 +145,67 @@ config/service/<name>/docker-compose.yaml
 config/service/<name>/  # other service-specific files
 ```
 
-The examples include Forgejo, two generic Frigate cameras, and Tailscale.
-Container images are pinned to Linux amd64 manifest digests.
+The examples include Forgejo, Frigate with two generic cameras, and Tailscale.
+Frigate defaults to CPU detect and software decode, sized for a couple of
+low-resolution cameras on an entry-level CPU. See the comments at the top of
+`config.yaml` and `docker-compose.yaml` for the switch to an NVIDIA GPU
+detector and decode once camera count or resolution outgrows CPU.
 
 Workstation environment variables do not reach Compose over SSH. Each service
 Compose run uses that service's staging directory as the project directory, so
 a guest `.env` next to that service's compose file is loaded for that service.
 
-Frigate camera URLs are secrets. Put them on the guest at
-`/opt/blue-zone/data/frigate/.env`:
+Frigate camera URLs are secrets. Install pushes every file below
+`~/blue-zone/vm/<vmid>/<service>/` onto the guest at the matching path below
+`/opt/blue-zone/data/<service>/`, so a filled `.env` there reaches the guest
+automatically on the next install. No local override directory means nothing
+extra is pushed for that service. Start from the tracked example:
 
 ```bash
-FRIGATE_CAMERA_1_URL=rtsp://camera-1.example.test/stream
-FRIGATE_CAMERA_2_URL=rtsp://camera-2.example.test/stream
+vmid=100
+mkdir -p "${HOME}/blue-zone/vm/${vmid}/frigate"
+cp config/service/frigate/.env.example \
+  "${HOME}/blue-zone/vm/${vmid}/frigate/.env"
+chmod 600 "${HOME}/blue-zone/vm/${vmid}/frigate/.env"
+# fill the generic camera URLs with private operator values
 ```
+
+```bash
+FRIGATE_CAMERA_1_URL=rtsp://user:password@camera-1.example.test
+FRIGATE_CAMERA_2_URL=rtsp://user:password@camera-2.example.test
+```
+
+Each var is the base URL only: host, port, credentials. `config.yaml` appends
+the main and sub stream path segments, since those are the only part that
+differs between a camera's two RTSP profiles. The tracked example uses
+Reolink's `h264Preview_01_main` / `h264Preview_01_sub`; edit both segments in
+`config.yaml` if your camera uses different names.
+
+```bash
+./scripts/bin/blue-zone.sh install 100 --frigate --force
+```
+
+Install always overwrites a destination file that already exists, such as a
+`.env` staged by an earlier install. Without `--force` it asks first, prompt
+on stderr, `y` or `yes` on stdin to proceed. `--force` skips that prompt.
+
+Switching to the GPU path needs NVIDIA drivers plus nvidia-container-toolkit
+on the guest, and Proxmox GPU passthrough with KVM enabled for that VM.
+
+Frigate prints a random admin password to the container log on first boot,
+once. Use `make stop` to pause it and `make start` to resume that same
+container rather than creating a new one, so that first log, along with the
+rest of `make logs` history, survives a stop/start cycle. `make destroy`
+removes the container instead, so a later `make create` builds a fresh one
+and prints a new password, only reach for `destroy` when you actually want
+that. Log in as `admin` with the password from the first ever start, then set
+your own password under Settings > Users.
 
 Tailscale uses browser login, not a pre-auth key. Start the service, read the
 login URL from logs, open it, and approve the node:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 100 up tailscale
+./scripts/bin/blue-zone.sh compose 100 create tailscale
 ./scripts/bin/blue-zone.sh compose 100 logs tailscale
 ```
 
@@ -178,17 +215,22 @@ restarts. The example uses host networking and adds `NET_ADMIN` plus
 
 Install stages each selected service under `/opt/blue-zone/data/<name>/` on
 the guest, with `docker-compose.yaml` next to that service's data and config.
-The home symlink `~/blue-zone` points at that same tree. The `compose`
-command starts or stops every installed service, or starts, stops, or tails
-one named service, through the same SSH transport as other guest work.
-`compose logs` needs a service name.
+On the guest, `~/blue-zone` symlinks to `/opt/blue-zone/data`, a shortcut into
+that same tree for anyone who logs in directly. The `compose` command
+creates, destroys, starts, stops, or tails one named service, or every
+installed service, through the same SSH transport as other guest work.
+`create` builds the container if missing then starts it; `destroy` removes
+it; `start` and `stop` act on an existing container without creating or
+removing it. `compose logs` needs a service name.
 
 Make targets route to the CLI:
 
 ```bash
-make up VMID=100
+make create VMID=100
 make logs VMID=100 SERVICE=frigate
-make down VMID=100
+make stop VMID=100
+make start VMID=100
+make destroy VMID=100
 ```
 
 ## Verification

@@ -62,6 +62,25 @@ _run_vm() {
 	[[ "${output}" == *"ready after"* ]]
 }
 
+@test "wait_cloud_init:: succeeds once cloud-init reports done" {
+	mock_ssh
+
+	run wait_cloud_init test-guest
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"cloud-init status --wait"* ]]
+}
+
+@test "wait_cloud_init:: fails closed when cloud-init reports an error" {
+	ssh() {
+		return 1
+	}
+	export -f ssh
+
+	run wait_cloud_init test-guest
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"cloud-init reported an error"* ]]
+}
+
 @test "reset_guest_known_hosts:: clears alias and HostName when absent" {
 	mock_ssh_keygen
 
@@ -77,6 +96,7 @@ _run_vm() {
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"provision finished for SSH alias test-guest"* ]]
 	[[ "${output}" == *"wait_guest_ssh"* ]]
+	[[ "${output}" == *"wait_cloud_init"* ]]
 	[[ "${output}" == *"managed guest is ready as SSH alias test-guest"* ]]
 }
 

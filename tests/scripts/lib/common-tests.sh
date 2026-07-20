@@ -24,41 +24,43 @@ usage() {
 	return 0
 }
 
-@test "blue_zone_config_home:: follows XDG and explicit overrides" {
-	XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/xdg"
-	export XDG_CONFIG_HOME
-
-	run blue_zone_config_home
-	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"${XDG_CONFIG_HOME}/blue-zone"* ]]
-
-	BLUE_ZONE_CONFIG_HOME="${BATS_TEST_TMPDIR}/explicit"
-	export BLUE_ZONE_CONFIG_HOME
-	run blue_zone_config_home
-	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"${BLUE_ZONE_CONFIG_HOME}"* ]]
-}
-
-@test "blue_zone_state_home:: defaults below HOME" {
-	unset BLUE_ZONE_STATE_HOME XDG_STATE_HOME
+@test "blue_zone_home:: defaults under HOME/blue-zone and honors overrides" {
+	unset BLUE_ZONE_HOME LOCAL_CONFIG_DIR
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
-	run blue_zone_state_home
+	run blue_zone_home
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"${HOME}/.local/state/blue-zone"* ]]
+	[[ "${output}" == "${HOME}/blue-zone" ]]
+
+	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/explicit-home"
+	export BLUE_ZONE_HOME
+	run blue_zone_home
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "${BLUE_ZONE_HOME}" ]]
 }
 
-@test "blue_zone_ssh_keys_home:: defaults under ~/.ssh/blue-zone" {
+@test "default_backups_dir:: defaults under ~/blue-zone/backups" {
+	unset BLUE_ZONE_HOME LOCAL_CONFIG_DIR
+	HOME="${BATS_TEST_TMPDIR}/home"
+	export HOME
+
+	run default_backups_dir
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "${HOME}/blue-zone/backups" ]]
+}
+
+@test "blue_zone_ssh_keys_home:: defaults under ~/blue-zone/ssh" {
 	local home="${BATS_TEST_TMPDIR}/home"
 	local custom_keys="${BATS_TEST_TMPDIR}/custom-keys"
 
-	run env -u SSH_KEYS_DIR HOME="${home}" bash -c '
+	run env -u SSH_KEYS_DIR -u BLUE_ZONE_HOME -u LOCAL_CONFIG_DIR \
+		HOME="${home}" bash -c '
 		source "'"${REPO_ROOT}"'/scripts/lib/common.sh"
 		blue_zone_ssh_keys_home
 	'
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${home}/.ssh/blue-zone" ]]
+	[[ "${output}" == "${home}/blue-zone/ssh" ]]
 
 	run env SSH_KEYS_DIR="${custom_keys}" HOME="${home}" bash -c '
 		source "'"${REPO_ROOT}"'/scripts/lib/common.sh"
@@ -66,6 +68,16 @@ usage() {
 	'
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == "${custom_keys}" ]]
+}
+
+@test "vm_config_path:: uses vm/<vmid>/config.json under blue-zone home" {
+	unset BLUE_ZONE_HOME LOCAL_CONFIG_DIR
+	HOME="${BATS_TEST_TMPDIR}/home"
+	export HOME
+
+	run vm_config_path 100
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "${HOME}/blue-zone/vm/100/config.json" ]]
 }
 
 @test "load_local_config:: exports validated guest facts" {
@@ -146,6 +158,35 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	local expected
 	expected="$(printf '<%s>\n' \
+		-i \
+		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
+		-o \
+		BatchMode=yes \
+		-o \
+		StrictHostKeyChecking=accept-new \
+		-o \
+		ConnectTimeout=5 \
+		-l \
+		test-user \
+		test-guest \
+		true)"
+	[[ "${output}" == "${expected}" ]]
+}
+
+@test "remote_ssh_tty:: forces pty allocation with -t before the other options" {
+	unset BLUE_ZONE_SSH_CONFIG
+	ssh() {
+		printf '<%s>\n' "$@"
+
+		return 0
+	}
+	export -f ssh
+
+	run remote_ssh_tty "test-user" "test-guest" true
+	[[ "${status}" -eq 0 ]]
+	local expected
+	expected="$(printf '<%s>\n' \
+		-t \
 		-i \
 		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \

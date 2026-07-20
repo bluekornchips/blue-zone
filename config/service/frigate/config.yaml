@@ -1,36 +1,61 @@
+# Detector and hwaccel: CPU versus GPU
+#
+# CPU path, this file: plain image, no hwaccel_args, no detectors block, so
+# Frigate falls back to its built-in CPU detector for object detection and
+# software decode for ffmpeg. Fine for a small camera count at low detect
+# resolution and fps, like the two cameras below. An entry-level CPU such as
+# a Ryzen 5 5600X, 65W TDP, covers this without extra hardware or power draw.
+#
+# GPU path: add an NVIDIA detector plus a decode hwaccel preset once camera
+# count, resolution, or fps grows past what CPU detect and decode can carry,
+# or once CPU load competes with other guest services. That needs the
+# `stable-tensorrt` image, `runtime: nvidia` and a GPU device reservation in
+# docker-compose.yaml, plus `ffmpeg.hwaccel_args: preset-nvidia-h264` and a
+# `detectors:` block here. An entry-level GPU such as an RTX 3060, 170W TDP,
+# has a higher power floor than the CPU path, so only add it when the extra
+# headroom is worth that floor, not to chase minimum watts.
 mqtt:
   enabled: false
 
-detectors:
-  cpu1:
-    type: cpu
-    num_threads: 3
-
+# Two streams per camera: a low-res sub stream for detect, the full main
+# stream for record. Detect then decodes the small sub stream instead of
+# the big main stream, so CPU decode load stays low as camera count, fps,
+# or resolution grows. Record still just copies its stream, no decode, no
+# extra cost from adding the sub stream.
+#
+# Each camera has one base URL env var: host, port, credentials. The main
+# and sub paths differ only by their final path segment, so that segment is
+# appended here instead of tracking a second env var per camera. The two
+# segments below are Reolink's naming; swap them if your camera differs.
 go2rtc:
   streams:
     camera_1:
-      - "{FRIGATE_CAMERA_1_URL}"
+      - "{FRIGATE_CAMERA_1_URL}/h264Preview_01_main"
+    camera_1_sub:
+      - "{FRIGATE_CAMERA_1_URL}/h264Preview_01_sub"
     camera_2:
-      - "{FRIGATE_CAMERA_2_URL}"
+      - "{FRIGATE_CAMERA_2_URL}/h264Preview_01_main"
+    camera_2_sub:
+      - "{FRIGATE_CAMERA_2_URL}/h264Preview_01_sub"
 
 record:
   enabled: true
   retain:
-    days: 7
+    days: 3
     mode: motion
   alerts:
     retain:
-      days: 30
+      days: 14
       mode: motion
   detections:
     retain:
-      days: 30
+      days: 14
       mode: motion
 
 snapshots:
   enabled: true
   retain:
-    default: 30
+    default: 14
 
 objects:
   track:
@@ -53,8 +78,8 @@ objects:
 detect:
   enabled: true
   fps: 5
-  width: 1280
-  height: 720
+  width: 640
+  height: 360
 
 motion:
   threshold: 30
@@ -66,15 +91,18 @@ cameras:
     enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://127.0.0.1:8554/camera_1
+        - path: rtsp://127.0.0.1:8554/camera_1_sub
           input_args: preset-rtsp-restream
           roles:
             - detect
+        - path: rtsp://127.0.0.1:8554/camera_1
+          input_args: preset-rtsp-restream
+          roles:
             - record
     detect:
       enabled: true
-      width: 1280
-      height: 720
+      width: 640
+      height: 360
       fps: 5
     snapshots:
       enabled: true
@@ -84,15 +112,18 @@ cameras:
     enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://127.0.0.1:8554/camera_2
+        - path: rtsp://127.0.0.1:8554/camera_2_sub
           input_args: preset-rtsp-restream
           roles:
             - detect
+        - path: rtsp://127.0.0.1:8554/camera_2
+          input_args: preset-rtsp-restream
+          roles:
             - record
     detect:
       enabled: true
-      width: 1280
-      height: 720
+      width: 640
+      height: 360
       fps: 5
     snapshots:
       enabled: true

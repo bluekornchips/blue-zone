@@ -135,10 +135,49 @@ ensure_dirs() {
 	return $?
 }
 
+# Ask before overwriting a file that already exists on the guest.
+#
+# Inputs:
+# - $1: guest destination path, shown in the prompt
+#
+# Returns:
+# - 0 when FORCE is set, or the operator answers y/yes on stdin
+# - 1 when the operator declines or gives no answer, such as on a closed
+#   or non-interactive stdin
+confirm_overwrite() {
+	local destination="$1"
+
+	if [[ "${FORCE}" == "true" ]]; then
+		return 0
+	fi
+
+	local reply=""
+	printf 'copy_file:: %s exists; overwrite? [y/N] ' "${destination}" >&2
+	read -r reply || true
+	case "${reply}" in
+	y | Y | yes | YES | Yes)
+		return 0
+		;;
+	*)
+		echo "copy_file:: declined to overwrite ${destination}; rerun with --force to skip this prompt" >&2
+		return 1
+		;;
+	esac
+}
+
 copy_file() {
 	local source="$1"
 	local destination="$2"
-	local local_source="${REPO_ROOT}/${source}"
+	local local_source
+
+	case "${source}" in
+	/*)
+		local_source="${source}"
+		;;
+	*)
+		local_source="${REPO_ROOT}/${source}"
+		;;
+	esac
 
 	if [[ ! -f "${local_source}" ]]; then
 		echo "copy_file:: missing ${local_source}" >&2
@@ -148,9 +187,8 @@ copy_file() {
 		echo "copy_file:: dry-run; would copy ${source} to ${destination}"
 		return 0
 	fi
-	if [[ "${FORCE}" != "true" ]] && guest_ssh test -e "${destination}"; then
-		echo "copy_file:: skip existing ${destination}"
-		return 0
+	if guest_ssh test -e "${destination}"; then
+		confirm_overwrite "${destination}" || return 1
 	fi
 
 	local destination_dir
@@ -178,6 +216,31 @@ copy_file() {
 	return 0
 }
 
+# Push every local file below <blue-zone home>/vm/<vmid>/<name>/ onto the
+# guest at the matching relative path below /opt/blue-zone/data/<name>/.
+# This is how operator secrets such as a service .env reach the guest; there
+# is no local directory to walk when an operator has not created one, so
+# absence is not an error.
+copy_local_overrides() {
+	local name="$1"
+	local vmid="$2"
+	local vm_root
+	vm_root="$(vm_dir "${vmid}")" || return 1
+	local local_dir="${vm_root}/${name}"
+
+	if [[ ! -d "${local_dir}" ]]; then
+		return 0
+	fi
+
+	local file relative
+	while IFS= read -r -d '' file; do
+		relative="${file#"${local_dir}"/}"
+		copy_file "${file}" "/opt/blue-zone/data/${name}/${relative}" || return 1
+	done < <(find "${local_dir}" -type f -print0 | LC_ALL=C sort -z)
+
+	return 0
+}
+
 prepare_program() {
 	local name="$1"
 	local compose_destination
@@ -197,15 +260,17 @@ prepare_program() {
 		copy_file "config/service/frigate/docker-compose.yaml" "${compose_destination}" || return 1
 		copy_file \
 			"config/service/frigate/config.yaml" \
-			"/opt/blue-zone/data/frigate/config/config.yaml"
+			"/opt/blue-zone/data/frigate/config/config.yaml" || return 1
 		;;
 	*)
 		ensure_dirs \
 			"/opt/blue-zone/data/${name}" \
 			"$(dirname "${compose_destination}")" || return 1
-		copy_file "config/service/${name}/docker-compose.yaml" "${compose_destination}"
+		copy_file "config/service/${name}/docker-compose.yaml" "${compose_destination}" || return 1
 		;;
 	esac
+
+	copy_local_overrides "${name}" "${GUEST_VMID}"
 
 	return $?
 }
