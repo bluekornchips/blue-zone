@@ -5,15 +5,35 @@ mqtt:
 auth:
   reset_admin_password: false
 
-# Record continuously. Object detection stays off in the lightweight default.
-# Enable it only after configuring suitable detector hardware.
+# Remux each camera stream for high quality live view. No transcoding.
+go2rtc:
+  streams:
+    camera_1:
+      - "{FRIGATE_CAMERA_1_URL}"
+    camera_2:
+      - "{FRIGATE_CAMERA_2_URL}"
+
+# Copy camera video directly into recordings. Keep one day.
 record:
   enabled: true
-  continuous:
-    days: 3
+  retain:
+    days: 1
+    mode: all
+
+# Run person and pet detection only on the small camera streams.
+detectors:
+  cpu:
+    type: cpu
 
 detect:
-  enabled: false
+  enabled: true
+  fps: 5
+
+objects:
+  track:
+    - person
+    - cat
+    - dog
 
 cameras:
   camera_1:
@@ -29,7 +49,7 @@ cameras:
           roles:
             - record
     detect:
-      enabled: false
+      enabled: true
     record:
       enabled: true
 
@@ -46,6 +66,6 @@ cameras:
           roles:
             - record
     detect:
-      enabled: false
+      enabled: true
     record:
       enabled: true

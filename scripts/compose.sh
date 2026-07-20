@@ -48,8 +48,8 @@ run_compose() {
 		return 0
 	fi
 
-	# Map each action to Compose args once. stop keeps containers so a later
-	# start or create reuses them, preserving first-boot state and log history.
+	# Map each action to Compose args once. stop and restart keep containers,
+	# preserving first-boot state and log history.
 	local compose_args=()
 	case "${action}" in
 	create)
@@ -70,8 +70,14 @@ run_compose() {
 	stop)
 		compose_args=(stop)
 		;;
+	restart)
+		compose_args=(restart)
+		if [[ -n "${service}" ]]; then
+			compose_args+=("${service}")
+		fi
+		;;
 	*)
-		echo "run_compose:: action must be create, destroy, start, stop, or logs" >&2
+		echo "run_compose:: action must be create, destroy, start, stop, restart, or logs" >&2
 		return 1
 		;;
 	esac

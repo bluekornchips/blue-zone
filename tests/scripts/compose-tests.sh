@@ -91,10 +91,26 @@ setup() {
 	[[ "${output}" != *"tailscale"* ]]
 }
 
-@test "run_compose:: unsupported action fails closed" {
+@test "run_compose:: restart restarts every supported service" {
 	run run_compose restart
+	[[ "${status}" -eq 0 ]]
+	_assert_all_service_compose_flags "${output}"
+	[[ "${output}" == *"restart"* ]]
+}
+
+@test "run_compose:: restart with a service only restarts that service" {
+	run run_compose restart frigate
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"--project-directory /opt/blue-zone/data/frigate"* ]]
+	[[ "${output}" == *"restart frigate"* ]]
+	[[ "${output}" != *"forgejo"* ]]
+	[[ "${output}" != *"tailscale"* ]]
+}
+
+@test "run_compose:: unsupported action fails closed" {
+	run run_compose reload
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"action must be create, destroy, start, stop, or logs"* ]]
+	[[ "${output}" == *"action must be create, destroy, start, stop, restart, or logs"* ]]
 }
 
 @test "run_compose:: logs requires a service" {

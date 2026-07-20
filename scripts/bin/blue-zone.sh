@@ -11,7 +11,7 @@ Commands:
   vm <vmid> [--destroy|--force] [-r|--dry-run]
   install <vmid> [--forgejo] [--frigate] [--tailscale] [--force] [-r|--dry-run]
   backup <vmid> [-r|--dry-run] [PATH...]
-  compose <vmid> create|destroy|start|stop [service]
+  compose <vmid> create|destroy|start|stop|restart [service]
   compose <vmid> logs <service>
 
 VM config is read from ~/blue-zone/vm/<vmid>/config.json.

@@ -171,8 +171,8 @@ Install pushes every file below `~/blue-zone/vm/<vmid>/<service>/` onto the
 guest at the matching path below `/opt/blue-zone/data/<service>/`. No local
 override directory means nothing extra is pushed for that service.
 
-Frigate camera URLs are secrets. Copy the tracked example, fill one full RTSP
-URL per stream, then install:
+Frigate camera URLs are secrets. Copy the tracked example, fill full quality
+and low resolution RTSP URLs for each camera, then install:
 
 ```bash
 vmid=100
@@ -190,12 +190,13 @@ FRIGATE_CAMERA_2_SUB_URL=rtsp://viewer:CHANGEME@cam2.example.test/stream_sub
 ```
 
 Tracked `config.yaml` uses those env vars as-is. No path rewriting.
-It records both cameras continuously and leaves object detection off for a
-lightweight default. It connects to camera RTSP streams directly, with no
-go2rtc restream configuration.
+It copies each full quality stream directly into one day of recordings.
+go2rtc remuxes the same streams for high quality live view without
+transcoding. CPU detection tracks people, cats, and dogs at 5 FPS. Frigate
+decodes only the small substreams for detection.
 
 ```bash
-./scripts/bin/blue-zone.sh install 100 --frigate --force
+make deploy VMID=100 SERVICE=frigate
 ```
 
 Install always overwrites a destination file that already exists. Without
@@ -214,8 +215,29 @@ Tracked config keeps `auth.reset_admin_password: false` so later starts keep
 your password. Set it true only to recover a lost password, reinstall, recreate
 the container, read the new password from the log, then set it false again.
 
-Enable object detection only after adding suitable detector hardware. Frigate
-recommends bare-metal Debian for low-overhead hardware access.
+The CPU detector is practical with KVM and low resolution substreams, but it
+still adds load. Camera-specific motion masks and zones can reduce false
+detections and unnecessary inference.
+
+When Tailscale runs on the Proxmox host, Serve can publish Frigate without
+installing Tailscale in the guest. Frigate port `8971` uses a self-signed
+certificate, so use Tailscale's `https+insecure` backend scheme:
+
+```bash
+vmid=100
+config="${HOME}/blue-zone/vm/${vmid}/config.json"
+pve_host="$(jq -r '.pve_host' "${config}")"
+frigate_ip="$(jq -r '.ip | split("/")[0]' "${config}")"
+ssh "${pve_host}" tailscale serve reset
+ssh "${pve_host}" tailscale serve --bg \
+  "https+insecure://${frigate_ip}:8971"
+ssh "${pve_host}" tailscale serve status
+```
+
+`--bg` persists the Serve configuration across daemon and host restarts.
+Access remains tailnet-only; use Tailscale grants or ACLs to limit which
+members can reach the host. Reset removes every existing Serve mapping on that
+host, so omit it when other mappings must remain.
 
 Tailscale uses browser login, not a pre-auth key. For an exit node, use the
 lean VM example, install only Tailscale, start it, log in from the container
@@ -244,19 +266,23 @@ Install stages each selected service under `/opt/blue-zone/data/<name>/` on
 the guest, with `docker-compose.yaml` next to that service's data and config.
 On the guest, `~/blue-zone` symlinks to `/opt/blue-zone/data`, a shortcut into
 that same tree for anyone who logs in directly. The `compose` command
-creates, destroys, starts, stops, or tails one named service, or every
+creates, destroys, starts, stops, restarts, or tails one named service, or every
 installed service, through the same SSH transport as other guest work.
 `create` builds the container if missing then starts it; `destroy` removes
-it; `start` and `stop` act on an existing container without creating or
-removing it. `compose logs` needs a service name.
+it; `start`, `stop`, and `restart` act on an existing container without
+creating or removing it. `compose logs` needs a service name. Provisioned VMs
+start with the Proxmox host, Docker starts with the guest, and services use
+Compose restart policies.
 
 Make targets route to the CLI:
 
 ```bash
+make deploy VMID=100 SERVICE=frigate
 make create VMID=100
 make logs VMID=100 SERVICE=frigate
 make stop VMID=100
 make start VMID=100
+make restart VMID=100 SERVICE=frigate
 make destroy VMID=100
 ```
 
