@@ -21,7 +21,8 @@ setup() {
 	SNIPPET_STORAGE="local"
 	WAIT_IP_SECONDS=2
 	WAIT_IP_SLEEP=0
-	CIUSER="test-user"
+	MOCK_PUBKEY_LINE='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
+	PUBKEY_BASE64="$(printf '%s' "${MOCK_PUBKEY_LINE}" | base64 | tr -d '\n')"
 	MEMORY_MB=2048
 	CORES=1
 	KVM=0
@@ -29,11 +30,10 @@ setup() {
 	DATA_DISK_ALLOW_FILE=""
 	STATIC_IP=""
 	GATEWAY=""
-	PUBKEY_BASE64="$(printf 'ssh-ed25519 AAAA test\n' | base64 -w0)"
 	export IMAGE_DIR SOURCE_IMAGE_FILE IMAGE_FILE IMAGE_URL
 	export CONF_DIR SNIPPETS_DIR SNIPPET_STORAGE WAIT_IP_SECONDS WAIT_IP_SLEEP
-	export CIUSER MEMORY_MB CORES KVM DATA_DISK DATA_DISK_ALLOW_FILE
-	export STATIC_IP GATEWAY PUBKEY_BASE64
+	export PUBKEY_BASE64 MOCK_PUBKEY_LINE MEMORY_MB CORES KVM DATA_DISK DATA_DISK_ALLOW_FILE
+	export STATIC_IP GATEWAY
 	mkdir -p "${IMAGE_DIR}" "${CONF_DIR}" "${SNIPPETS_DIR}"
 	_install_provision_bins
 	_install_qm
@@ -59,28 +59,27 @@ memory: 2048
 cores: 1
 kvm: 0
 onboot: 1
-ciuser: test-user
+ciuser: root
 ipconfig0: ip=dhcp
 cicustom: vendor=local:snippets/blue-zone-vendor-100.yaml
 agent: enabled=1
-sshkeys: ssh-ed25519%20AAAA%20test
 EOF
-	cat >"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" <<'EOF'
+	cat >"${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" <<EOF
 #cloud-config
+disable_root: false
+ssh_pwauth: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - ${MOCK_PUBKEY_LINE}
 packages:
   - qemu-guest-agent
-  - sudo
 write_files:
   - path: /etc/ssh/sshd_config.d/99-blue-zone.conf
     content: |
-      PermitRootLogin no
+      PermitRootLogin prohibit-password
       PasswordAuthentication no
-  - path: /etc/sudoers.d/99-blue-zone
-    permissions: "0440"
-    content: |
-      test-user ALL=(ALL) NOPASSWD:ALL
 runcmd:
-  - passwd -l root
   - systemctl enable --now qemu-guest-agent
   - systemctl restart ssh
 EOF
@@ -101,7 +100,7 @@ _run_provision() {
 		SNIPPET_STORAGE="${SNIPPET_STORAGE}" \
 		WAIT_IP_SECONDS="${WAIT_IP_SECONDS}" \
 		WAIT_IP_SLEEP="${WAIT_IP_SLEEP}" \
-		CIUSER="${CIUSER}" \
+		PUBKEY_BASE64="${PUBKEY_BASE64}" \
 		MEMORY_MB="${MEMORY_MB}" \
 		CORES="${CORES}" \
 		KVM="${KVM}" \
@@ -122,7 +121,7 @@ _run_provision() {
 			"${PROVISION_DIR}/provision-image-template.sh" \
 			"${PROVISION_DIR}/provision-guest.sh" \
 			"${PROVISION_DIR}/provision.sh") \
-		100 test-guest "${PUBKEY_BASE64}" 9000 local-lvm
+		100 test-guest 9000 local-lvm
 
 	return 0
 }
@@ -142,14 +141,15 @@ _run_provision() {
 	[[ "${output}" == *"GUEST_IP=203.0.113.50"* ]]
 }
 
-@test "provision.sh:: vendor snippet locks root and grants passwordless sudo" {
+@test "provision.sh:: vendor snippet enables key-only root SSH" {
 	_run_provision
 	[[ "${status}" -eq 0 ]]
 	[[ -f "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
-	grep -Fq -- 'PermitRootLogin no' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- 'PermitRootLogin prohibit-password' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 	grep -Fq -- 'PasswordAuthentication no' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
-	grep -Fq -- 'test-user ALL=(ALL) NOPASSWD:ALL' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
-	grep -Fq -- 'passwd -l root' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- "${MOCK_PUBKEY_LINE}" "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- 'ssh_pwauth: false' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	! grep -Fq -- 'passwd -l root' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 }
 
 @test "provision.sh:: removes stale vendor snippet when guest is absent" {
@@ -194,7 +194,7 @@ EOF
 
 	_run_provision
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"template at guest VMID"* ]]
+	[[ "${output}" == *"refusing template"* ]]
 	_assert_no_fake_call "qm <clone>"
 }
 

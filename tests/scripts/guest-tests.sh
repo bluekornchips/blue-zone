@@ -14,13 +14,14 @@ setup() {
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
 	_setup_fake_root
+	_install_ssh
 	_install_ssh_keygen
 	DRY_RUN="false"
 	GUEST_TYPE="debian"
 	PVE_HOST="test-pve"
 	GUEST_VMID="100"
 	GUEST_NAME="test-guest"
-	GUEST_USER="test-user"
+	GUEST_USER="root"
 	GUEST_STORAGE="local-lvm"
 	GUEST_TEMPLATE="9000"
 	MEMORY_MB="2048"
@@ -41,18 +42,35 @@ _run_guest() {
 	return 0
 }
 
-@test "remote_provision_cmd:: passes required environment without local sudo" {
+@test "guest_provision_env:: includes required Debian environment" {
 	KVM=0
 	STATIC_IP="203.0.113.13/24"
 	GATEWAY="203.0.113.1"
 	export KVM STATIC_IP GATEWAY
 
-	run remote_provision_cmd c2NyaXB0 100 test-guest AAAA 9000 local-lvm
-	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"base64 -d"* ]]
-	[[ "${output}" == *"CIUSER=test-user"* ]]
-	[[ "${output}" == *"STATIC_IP=203.0.113.13/24"* ]]
-	[[ "${output}" != *"sudo"* ]]
+	guest_provision_env
+	local joined
+	joined="$(printf '%s\n' "${GUEST_PROVISION_ENV[@]}")"
+	[[ "${joined}" == *"PUBKEY_BASE64="* ]]
+	[[ "${joined}" == *"DATA_DISK="* ]]
+	[[ "${joined}" == *"KVM=0"* ]]
+	[[ "${joined}" == *"STATIC_IP=203.0.113.13/24"* ]]
+}
+
+@test "guest_provision_env:: LXC has root key" {
+	GUEST_TYPE="lxc"
+	LXC_PROFILE="tailscale"
+	LXC_BRIDGE="vmbr0"
+	LXC_OSTEMPLATE="local:vztmpl/debian.tar.zst"
+	LXC_STATE_PATH="/var/lib/blue-zone/guests/100/tailscale"
+	LXC_ROOTFS_GB="4"
+
+	guest_provision_env
+	local joined
+	joined="$(printf '%s\n' "${GUEST_PROVISION_ENV[@]}")"
+	[[ "${joined}" == *"PUBKEY_BASE64="* ]]
+	[[ "${joined}" != *"DATA_DISK="* ]]
+	[[ "${joined}" != *"KVM="* ]]
 }
 
 @test "wait_guest_ssh:: succeeds after a working probe" {
@@ -77,6 +95,17 @@ EOF
 	run wait_guest_ssh test-guest
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"timed out"* ]]
+}
+
+@test "guest_lxc_post_provision:: resets host keys and waits for SSH" {
+	_install_ssh
+	_install_ssh_keygen
+
+	run guest_lxc_post_provision
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"wait_guest_ssh"* ]]
+	[[ "${output}" == *"managed LXC guest is ready as SSH alias test-guest"* ]]
+	[[ "${output}" != *"cloud-init"* ]]
 }
 
 @test "wait_cloud_init:: succeeds once cloud-init reports done" {
@@ -108,7 +137,6 @@ EOF
 }
 
 @test "run_guest:: provisions over PVE SSH and waits for guest SSH" {
-	write_mock_ssh_keys
 	_install_ssh
 
 	run run_guest
@@ -136,4 +164,48 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"destroy_guest:: dry-run"* ]]
 	[[ "${output}" == *"run_guest:: dry-run"* ]]
+}
+
+@test "guest_opnsense_force_preflight:: requires an encrypted config backup" {
+	GUEST_TYPE="opnsense"
+	GUEST_VMID="200"
+	export GUEST_TYPE GUEST_VMID
+
+	run guest_force_preflight
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"config.xml.age"* ]]
+
+	mkdir -p "${BLUE_ZONE_HOME}/guests/200/opnsense"
+	: >"${BLUE_ZONE_HOME}/guests/200/opnsense/config.xml.age"
+
+	run guest_force_preflight
+	[[ "${status}" -eq 0 ]]
+}
+
+@test "run_guest:: dry-run reports LXC profile and bind state" {
+	DRY_RUN="true"
+	GUEST_TYPE="lxc"
+	LXC_PROFILE="lmstudio"
+	LXC_BRIDGE="vmbr0"
+	LXC_STATE_PATH="/var/lib/blue-zone/guests/102/lmstudio"
+	LXC_OSTEMPLATE="local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	LXC_ROOTFS_GB="8"
+	export DRY_RUN GUEST_TYPE LXC_PROFILE LXC_BRIDGE LXC_STATE_PATH
+	export LXC_OSTEMPLATE LXC_ROOTFS_GB
+
+	run run_guest
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"profile lmstudio"* ]]
+	[[ "${output}" == *"persistent state /var/lib/blue-zone/guests/102/lmstudio"* ]]
+}
+
+@test "run_guest:: dry-run reports OPNsense config restore" {
+	DRY_RUN="true"
+	GUEST_TYPE="opnsense"
+	export DRY_RUN GUEST_TYPE
+
+	run run_guest
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"type opnsense"* ]]
+	[[ "${output}" == *"would restore encrypted OPNsense config"* ]]
 }

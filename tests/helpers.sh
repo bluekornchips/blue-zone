@@ -46,6 +46,7 @@ _setup_ssh_keys_tmpdir() {
 	SSH_KEYS_DIR="${BATS_TEST_TMPDIR}/ssh-keys"
 	mkdir -p "${SSH_KEYS_DIR}"
 	export SSH_KEYS_DIR
+	write_mock_ssh_keys
 
 	return 0
 }
@@ -60,7 +61,6 @@ _setup_local_config() {
   "type": "debian",
   "pve_host": "test-pve",
   "name": "test-guest",
-  "guest_user": "test-user",
   "storage": "local-lvm",
   "template": 9000,
   "memory_mb": 2048,
@@ -80,7 +80,7 @@ Host test-pve
 
 Host test-guest
   HostName 203.0.113.50
-  User test-user
+  User root
 EOF
 
 	return 0
@@ -92,8 +92,7 @@ _setup_backup_targets() {
 {
   "paths": [
     "/opt/blue-zone/data/forgejo",
-    "/opt/blue-zone/data/frigate/config/config.yaml",
-    "/opt/blue-zone/data/tailscale"
+    "/opt/blue-zone/data/frigate/config/config.yaml"
   ]
 }
 EOF

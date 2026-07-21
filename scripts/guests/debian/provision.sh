@@ -6,16 +6,15 @@
 
 VMID="${1:-}"
 NAME="${2:-}"
-PUBKEY_BASE64="${3:-}"
-TEMPLATE_ID="${4:-}"
-STORAGE="${5:-}"
+TEMPLATE_ID="${3:-}"
+STORAGE="${4:-}"
 KVM="${KVM:-${DEFAULT_KVM}}"
 MEMORY_MB="${MEMORY_MB:-}"
 CORES="${CORES:-}"
 DATA_DISK="${DATA_DISK:-}"
 STATIC_IP="${STATIC_IP:-}"
 GATEWAY="${GATEWAY:-}"
-CIUSER="${CIUSER:-}"
+PUBKEY_BASE64="${PUBKEY_BASE64:-}"
 
 IMAGE_RELEASE="${IMAGE_RELEASE:-${DEFAULT_IMAGE_RELEASE}}"
 IMAGE_DIR="${IMAGE_DIR:-${DEFAULT_IMAGE_DIR}}"
@@ -42,14 +41,10 @@ GUEST_CONFIG=""
 VM_CONFIG_RESULT=""
 DATA_DISK_RESOLVED=""
 DATA_DISK_UUID=""
-EXPECTED_SSH_KEY=""
-PUBKEY_FILE=""
 SOURCE_PARTIAL=""
 
 main() {
 	validate_inputs || return 1
-	require_preflight_commands || return 1
-	prepare_public_key || return 1
 	preflight_all || return 1
 	ensure_template || return 1
 	ensure_guest || return 1
@@ -63,4 +58,5 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 	umask 077
 	trap cleanup_on_exit EXIT
 	main "$@"
+	exit $?
 fi

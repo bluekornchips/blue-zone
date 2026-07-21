@@ -102,6 +102,58 @@ base64_encode_file() {
 	return $?
 }
 
+# Create the managed guest ed25519 key when missing.
+#
+# Side Effects:
+# - May run ssh-keygen under blue_zone_ssh_keys_home
+# - Sets private key mode to 0600
+#
+# Returns:
+# - 0 when key and .pub exist
+# - 1 when generation or permissions fail
+ensure_ssh_key() {
+	local key_path
+	local pub_path
+
+	key_path="$(ssh_key_path)" || return 1
+	pub_path="${key_path}.pub"
+	if [[ ! -f "${key_path}" ]]; then
+		mkdir -p "${key_path%/*}" || return 1
+		chmod 0700 "${key_path%/*}" || return 1
+		if ! ssh-keygen -t ed25519 -N "" -f "${key_path}" >/dev/null; then
+			echo "ensure_ssh_key:: failed to create ${key_path}" >&2
+			return 1
+		fi
+	fi
+	if [[ ! -f "${pub_path}" ]]; then
+		echo "ensure_ssh_key:: missing public key ${pub_path}" >&2
+		return 1
+	fi
+	chmod 0600 "${key_path}" || return 1
+
+	return 0
+}
+
+# Base64-encode the managed guest public key for remote provision.
+#
+# Outputs:
+# - single-line base64 on stdout
+#
+# Returns:
+# - 0 when encoding succeeds
+# - 1 when ensure_ssh_key or encoding fails
+guest_ssh_pubkey_base64() {
+	local key_path
+	local pub_path
+
+	ensure_ssh_key || return 1
+	key_path="$(ssh_key_path)" || return 1
+	pub_path="${key_path}.pub"
+	base64_encode_file "${pub_path}"
+
+	return $?
+}
+
 bundle_files_to_temp() {
 	local temp
 	temp="$(mktemp "${TMPDIR:-/tmp}/blue-zone-bundle.XXXXXX")" || return 1
@@ -112,24 +164,6 @@ bundle_files_to_temp() {
 	printf '%s' "${temp}"
 
 	return 0
-}
-
-ensure_ssh_key() {
-	local key
-	key="$(ssh_key_path)" || return 1
-
-	if [[ -f "${key}" && -f "${key}.pub" ]]; then
-		return 0
-	fi
-	if dry_run_note "ensure_ssh_key" "would create an ed25519 key at ${key}"; then
-		return 0
-	fi
-
-	mkdir -p "$(dirname "${key}")" || return 1
-	echo "ensure_ssh_key:: create ed25519 key at ${key}"
-	ssh-keygen -t ed25519 -f "${key}" -N ''
-
-	return $?
 }
 
 remote_shell_cmd() {
@@ -145,17 +179,31 @@ remote_shell_cmd() {
 	return 0
 }
 
+# Build GUEST_SSH_ARGS for BatchMode key auth.
+#
+# Reads environment:
+# - BLUE_ZONE_SSH_CONFIG
+#
+# Returns:
+# - 0 when args are ready
+# - 1 when the managed key is missing
 build_guest_ssh_args() {
-	local key
-	key="$(ssh_key_path)" || return 1
-	GUEST_SSH_ARGS=(-i "${key}" -o BatchMode=yes)
+	local key_path
+
+	key_path="$(ssh_key_path)" || return 1
+	if [[ ! -f "${key_path}" ]]; then
+		echo "build_guest_ssh_args:: SSH key missing at ${key_path}" >&2
+		return 1
+	fi
+	GUEST_SSH_ARGS=(
+		-o BatchMode=yes
+		-o ConnectTimeout=5
+		-i "${key_path}"
+	)
 	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
 		GUEST_SSH_ARGS+=(-F "${BLUE_ZONE_SSH_CONFIG}")
 	else
-		GUEST_SSH_ARGS+=(
-			-o StrictHostKeyChecking=accept-new
-			-o ConnectTimeout=5
-		)
+		GUEST_SSH_ARGS+=(-o StrictHostKeyChecking=accept-new)
 	fi
 
 	return 0
@@ -290,7 +338,7 @@ remote_ssh_tty() {
 }
 
 guest_ssh() {
-	remote_ssh "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
+	remote_ssh "${GUEST_USER}" "${GUEST_NAME}" "$@"
 
 	return $?
 }
@@ -298,13 +346,13 @@ guest_ssh() {
 # Feed a local file or heredoc to a remote command. Do not use inside a
 # while-read loop that shares the same stdin.
 guest_ssh_stdin() {
-	remote_ssh_stdin "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
+	remote_ssh_stdin "${GUEST_USER}" "${GUEST_NAME}" "$@"
 
 	return $?
 }
 
 guest_ssh_tty() {
-	remote_ssh_tty "${GUEST_USER}" "${GUEST_NAME}" sudo -n "$@"
+	remote_ssh_tty "${GUEST_USER}" "${GUEST_NAME}" "$@"
 
 	return $?
 }
@@ -317,10 +365,7 @@ remote_rsync() {
 	local rsync_shell
 	rsync_shell="$(remote_shell_cmd ssh "${GUEST_SSH_ARGS[@]}" -l "${username}")" || return 1
 
-	rsync -a \
-		--rsync-path="sudo -n rsync" \
-		-e "${rsync_shell}" \
-		"$@"
+	rsync -a -e "${rsync_shell}" "$@"
 
 	return $?
 }

@@ -20,7 +20,7 @@ setup() {
 	SELECTED_PATHS=()
 	GUEST_VMID="100"
 	GUEST_NAME="test-guest"
-	GUEST_USER="test-user"
+	GUEST_USER="root"
 	export DRY_RUN GUEST_VMID GUEST_NAME GUEST_USER
 
 	return 0
@@ -31,7 +31,6 @@ setup() {
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/frigate/config/config.yaml"* ]]
-	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]
 }
 
 @test "list_config_paths:: rejects parent traversal" {
@@ -84,8 +83,7 @@ EOF
 	jq -e \
 		'.sources.remote == [
 			"/opt/blue-zone/data/forgejo",
-			"/opt/blue-zone/data/frigate/config/config.yaml",
-			"/opt/blue-zone/data/tailscale"
+			"/opt/blue-zone/data/frigate/config/config.yaml"
 		]' "${manifest}" >/dev/null
 	jq -e --arg source "${SCRIPT}" \
 		'.sources.local == [$source]' \
@@ -116,4 +114,51 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"dry-run"* ]]
 	[[ "${output}" == *"${SCRIPT}"* ]]
+}
+
+@test "backup_provider:: defaults to paths and reads opnsense" {
+	run backup_provider
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "paths" ]]
+
+	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
+{"paths":[],"provider":"opnsense","retention":20,"include_rrd":false}
+EOF
+	run backup_provider
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "opnsense" ]]
+}
+
+@test "run_backup:: dry-run reports opnsense provider" {
+	GUEST_TYPE="opnsense"
+	DRY_RUN="true"
+	export GUEST_TYPE DRY_RUN
+	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
+{"paths":[],"provider":"opnsense","retention":20,"include_rrd":false}
+EOF
+
+	run run_backup
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"provider opnsense"* ]]
+	[[ "${output}" == *"age-encrypt OPNsense config.xml"* ]]
+}
+
+@test "run_backup:: first-run manifest includes provider" {
+	_install_rsync
+	SELECTED_PATHS=("${SCRIPT}")
+	export SELECTED_PATHS
+	rm -rf -- "${BACKUPS_DIR}"
+
+	run run_backup
+	[[ "${status}" -eq 0 ]]
+	local run_directory=""
+	local candidate
+	for candidate in "${BACKUPS_DIR}"/*; do
+		if [[ -d "${candidate}" && "${candidate}" != *.partial ]]; then
+			run_directory="${candidate}"
+		fi
+	done
+	[[ -n "${run_directory}" ]]
+	jq -e '.provider == "paths" and .type == "debian"' \
+		"${run_directory}/manifest.json" >/dev/null
 }

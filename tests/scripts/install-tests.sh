@@ -19,7 +19,7 @@ setup() {
 	FORCE="false"
 	SELECTED_PROGRAMS=()
 	GUEST_NAME="test-guest"
-	GUEST_USER="test-user"
+	GUEST_USER="root"
 	DOCKER_READY="false"
 	INSTALL_PUBLISH_RECORDS=()
 	SSH_TEST_E=1
@@ -67,16 +67,16 @@ EOF
 	return 0
 }
 
-@test "guest_ssh:: uses configured user and remote sudo arguments" {
+@test "guest_ssh:: uses configured root user" {
 	_install_ssh
 
 	run guest_ssh true
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"<-n>"* ]]
 	[[ "${output}" == *"<-l>"* ]]
-	[[ "${output}" == *"<test-user>"* ]]
+	[[ "${output}" == *"<root>"* ]]
 	[[ "${output}" == *"<test-guest>"* ]]
-	[[ "${output}" == *"<sudo -n true>"* ]]
+	[[ "${output}" == *"<true>"* ]]
 	[[ "${output}" != *"<-t>"* ]]
 }
 
@@ -88,9 +88,9 @@ EOF
 	[[ "${output}" == *"<-t>"* ]]
 	[[ "${output}" == *"<-n>"* ]]
 	[[ "${output}" == *"<-l>"* ]]
-	[[ "${output}" == *"<test-user>"* ]]
+	[[ "${output}" == *"<root>"* ]]
 	[[ "${output}" == *"<test-guest>"* ]]
-	[[ "${output}" == *"<sudo -n true>"* ]]
+	[[ "${output}" == *"<true>"* ]]
 }
 
 @test "guest_ssh_stdin:: omits -n so a redirected file reaches the remote command" {
@@ -100,7 +100,7 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" != *"<-n>"* ]]
 	[[ "${output}" == *"<-l>"* ]]
-	[[ "${output}" == *"<sudo -n tee /tmp/out>"* ]]
+	[[ "${output}" == *"<tee /tmp/out>"* ]]
 }
 
 @test "copy_file:: uses guest mktemp, tee, and atomic rename" {
@@ -194,7 +194,7 @@ EOF
 }
 
 @test "copy_local_overrides:: is a no-op when no local override directory exists" {
-	run copy_local_overrides "tailscale" "100"
+	run copy_local_overrides "forgejo" "100"
 	[[ "${status}" -eq 0 ]]
 	[[ -z "${output}" ]]
 }
@@ -284,16 +284,18 @@ EOF
 	SSH_MKTEMP_BACKUP="/etc/sysctl.d/.blue-zone-backup.mock"
 	export FORCE SSH_TEST_E SSH_SYSCTL_STATUS SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP
 	_setup_install_ssh
+	local_sysctl="${BATS_TEST_TMPDIR}/99-test-sysctl.conf"
+	printf 'net.ipv4.ip_forward=1\n' >"${local_sysctl}"
 
 	run publish_local_file \
-		"${REPO_ROOT}/config/service/tailscale/99-blue-zone-tailscale.conf" \
-		"/etc/sysctl.d/99-blue-zone-tailscale.conf" \
-		"config/service/tailscale/99-blue-zone-tailscale.conf" \
+		"${local_sysctl}" \
+		"/etc/sysctl.d/99-test-sysctl.conf" \
+		"99-test-sysctl.conf" \
 		"sysctl"
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"failed to apply"* ]]
 	grep -Fq -- ".blue-zone-backup.mock" "${BATS_TEST_TMPDIR}/install.calls"
-	grep -Fq -- "99-blue-zone-tailscale.conf" "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Fq -- "99-test-sysctl.conf" "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "copy_local_overrides:: rolls back earlier override files when a later one fails" {
@@ -322,12 +324,12 @@ EOF
 	export SSH_TEST_E
 	_setup_install_ssh
 	INSTALL_PUBLISH_RECORDS=(
-		$'/etc/sysctl.d/99-blue-zone-tailscale.conf\t/etc/sysctl.d/.blue-zone-backup.mock\tsysctl'
+		$'/etc/sysctl.d/99-test-sysctl.conf\t/etc/sysctl.d/.blue-zone-backup.mock\tsysctl'
 	)
 
 	run rollback_install_publishes
 	[[ "${status}" -eq 0 ]]
-	grep -Eq -- 'sysctl -p.*/etc/sysctl.d/99-blue-zone-tailscale\.conf' "${BATS_TEST_TMPDIR}/install.calls"
+	grep -Eq -- 'sysctl -p.*/etc/sysctl.d/99-test-sysctl\.conf' "${BATS_TEST_TMPDIR}/install.calls"
 }
 
 @test "blue-zone install:: rejects unsupported service flags" {
@@ -337,13 +339,11 @@ EOF
 }
 
 @test "blue-zone install:: dry-run stages selected service files" {
-	_run_entry install 100 --forgejo --frigate --tailscale --dry-run
+	_run_entry install 100 --forgejo --frigate --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"Docker CE"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"config/service/frigate/config.yaml"* ]]
-	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]
-	[[ "${output}" == *"99-blue-zone-tailscale.conf"* ]]
 }
 
 @test "blue-zone install:: dry-run also stages local per-service override files" {
@@ -356,11 +356,9 @@ EOF
 	[[ "${output}" == *"/opt/blue-zone/data/frigate/secrets.env"* ]]
 }
 
-@test "blue-zone install:: dry-run uses default staging for forgejo and tailscale" {
-	_run_entry install 100 --forgejo --tailscale --dry-run
+@test "blue-zone install:: dry-run uses default staging for forgejo" {
+	_run_entry install 100 --forgejo --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
-	[[ "${output}" == *"/opt/blue-zone/data/tailscale"* ]]
-	[[ "${output}" == *"99-blue-zone-tailscale.conf"* ]]
 	[[ "${output}" != *"config/service/frigate/config.yaml"* ]]
 }

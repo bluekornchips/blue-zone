@@ -2,7 +2,6 @@
   "type": "debian",
   "pve_host": "pve-node",
   "name": "guest-node",
-  "guest_user": "blue-zone",
   "storage": "local-lvm",
   "template": 9000,
   "memory_mb": 2048,

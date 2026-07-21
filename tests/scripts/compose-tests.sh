@@ -17,7 +17,7 @@ setup() {
 	_setup_fake_root
 	_install_ssh
 	GUEST_NAME="test-guest"
-	GUEST_USER="test-user"
+	GUEST_USER="root"
 	export GUEST_NAME GUEST_USER
 
 	return 0
@@ -26,7 +26,7 @@ setup() {
 @test "run_compose:: create uses guest transport and selected service" {
 	run run_compose create forgejo
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == *"sudo -n docker compose"* ]]
+	[[ "${output}" == *"docker compose"* ]]
 	[[ "${output}" == *"--project-directory /opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" == *"-f /opt/blue-zone/data/forgejo/docker-compose.yaml"* ]]
 	[[ "${output}" == *"up -d forgejo"* ]]

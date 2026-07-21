@@ -1,0 +1,6 @@
+{
+  "paths": [],
+  "provider": "opnsense",
+  "retention": 20,
+  "include_rrd": false
+}

@@ -1,10 +1,59 @@
 #!/usr/bin/env bash
 #
 # Copy configured guest paths and selected local paths into a staged backup.
+# Optional providers load from scripts/guests/<provider>/backup.sh.
 #
 
 # Populated by the CLI before run_backup. Default empty for library consumers.
 SELECTED_PATHS=()
+
+backup_provider() {
+	local target
+	target="$(backup_config_path)" || return 1
+
+	if [[ ! -f "${target}" ]]; then
+		echo "backup_provider:: missing ${target}" >&2
+		return 1
+	fi
+	jq -er '(.provider // "paths") | select(type == "string")' "${target}"
+
+	return $?
+}
+
+# Load scripts/guests/<provider>/backup.sh when a provider hook is needed.
+#
+# Inputs:
+# - $1: provider name from backup-paths.json
+#
+# Side Effects:
+# - Sources the provider module once when present
+#
+# Returns:
+# - 0 when provider is paths, or a hook is available after load
+# - 1 when provider is unknown and no module defines the hook
+backup_ensure_provider() {
+	local provider="$1"
+	local hook="backup_provider_${provider}"
+	local module
+
+	if [[ "${provider}" == "paths" ]]; then
+		return 0
+	fi
+	if declare -F "${hook}" >/dev/null 2>&1; then
+		return 0
+	fi
+	module="${REPO_ROOT}/scripts/guests/${provider}/backup.sh"
+	if [[ -f "${module}" ]]; then
+		# shellcheck disable=SC1090
+		source "${module}" || return 1
+	fi
+	if ! declare -F "${hook}" >/dev/null 2>&1; then
+		echo "backup_ensure_provider:: unsupported provider '${provider}'" >&2
+		return 1
+	fi
+
+	return 0
+}
 
 list_config_paths() {
 	local target
@@ -22,6 +71,7 @@ list_config_paths() {
 
 	local path
 	while IFS= read -r path; do
+		[[ -n "${path}" ]] || continue
 		validate_backup_path "configured backup path" "${path}" || return 1
 		printf '%s\n' "${path}"
 	done < <(jq -r '.paths[]' "${target}")
@@ -91,7 +141,8 @@ copy_selected_path() {
 write_backup_manifest() {
 	local manifest="$1"
 	local epoch="$2"
-	shift 2
+	local provider="$3"
+	shift 3
 	local remote_count="$1"
 	shift
 	local remote_paths=("${@:1:${remote_count}}")
@@ -106,9 +157,17 @@ write_backup_manifest() {
 	jq -n \
 		--argjson epoch "${epoch}" \
 		--arg guest "${GUEST_NAME}" \
+		--arg type "${GUEST_TYPE:-debian}" \
+		--arg provider "${provider}" \
 		--argjson remote "${remote_json}" \
 		--argjson local "${local_json}" \
-		'{epoch: $epoch, guest: $guest, sources: {remote: $remote, local: $local}}' \
+		'{
+			epoch: $epoch,
+			guest: $guest,
+			type: $type,
+			provider: $provider,
+			sources: {remote: $remote, local: $local}
+		}' \
 		>"${manifest}"
 
 	return $?
@@ -124,8 +183,34 @@ cleanup_backup_stage() {
 	return 0
 }
 
+# Run the provider hook when the provider is not the built-in paths provider.
+#
+# Inputs:
+# - $1: provider name
+# - $2: staging root
+#
+# Returns:
+# - 0 when paths provider or the provider hook succeeds
+# - 1 when the provider is missing or the hook fails
+backup_run_provider() {
+	local provider="$1"
+	local staging_root="$2"
+	local hook="backup_provider_${provider}"
+
+	if [[ "${provider}" == "paths" ]]; then
+		return 0
+	fi
+	backup_ensure_provider "${provider}" || return 1
+	"${hook}" "${staging_root}"
+
+	return $?
+}
+
 run_backup() {
 	local config_paths=()
+	local provider
+	provider="$(backup_provider)" || return 1
+	backup_ensure_provider "${provider}" || return 1
 
 	validate_selected_paths || return 1
 	local listed
@@ -136,17 +221,22 @@ run_backup() {
 		config_paths+=("${path}")
 	done <<<"${listed}"
 
-	if [[ "${#config_paths[@]}" -eq 0 && "${#SELECTED_PATHS[@]}" -eq 0 ]]; then
+	if [[ "${provider}" == "paths" && "${#config_paths[@]}" -eq 0 && "${#SELECTED_PATHS[@]}" -eq 0 ]]; then
 		echo "run_backup:: nothing to backup" >&2
 		return 1
 	fi
 	if dry_run_note "run_backup" "would write under ${BACKUPS_DIR}"; then
+		echo "run_backup:: dry-run; provider ${provider}"
 		for path in "${config_paths[@]}"; do
 			echo "run_backup:: remote ${GUEST_NAME}:${path}"
 		done
 		for path in "${SELECTED_PATHS[@]}"; do
 			echo "run_backup:: local ${path}"
 		done
+		local dry_hook="backup_provider_${provider}_dry_run"
+		if declare -F "${dry_hook}" >/dev/null 2>&1; then
+			"${dry_hook}" || return 1
+		fi
 		return 0
 	fi
 
@@ -156,6 +246,7 @@ run_backup() {
 	partial_dir="$(mktemp -d "${BACKUPS_DIR}/run.XXXXXX.partial")" || return 1
 	trap 'cleanup_backup_stage "${partial_dir}"' RETURN
 
+	backup_run_provider "${provider}" "${partial_dir}" || return 1
 	for path in "${config_paths[@]}"; do
 		pull_remote_path "${GUEST_NAME}" "${path}" "${partial_dir}" || return 1
 	done
@@ -168,6 +259,7 @@ run_backup() {
 	write_backup_manifest \
 		"${partial_dir}/manifest.json" \
 		"${epoch}" \
+		"${provider}" \
 		"${#config_paths[@]}" \
 		"${config_paths[@]}" \
 		"${SELECTED_PATHS[@]}" || return 1

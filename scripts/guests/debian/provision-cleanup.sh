@@ -15,8 +15,6 @@ SOURCE_IMAGE_FILE="${SOURCE_IMAGE_FILE-}"
 SOURCE_PARTIAL="${SOURCE_PARTIAL-}"
 SNIPPETS_DIR="${SNIPPETS_DIR-}"
 SNIPPET_NAME="${SNIPPET_NAME-}"
-PUBKEY_FILE="${PUBKEY_FILE-}"
-
 CLEANUP_JOURNAL=()
 
 # Append one resource token created during this provision run.
@@ -139,9 +137,6 @@ cleanup_on_exit() {
 
 	if [[ "${status}" -ne 0 ]]; then
 		cleanup_created_resources
-	fi
-	if [[ -n "${PUBKEY_FILE}" && -f "${PUBKEY_FILE}" ]]; then
-		rm -f "${PUBKEY_FILE}"
 	fi
 	exit "${status}"
 }

@@ -9,7 +9,7 @@ Usage: $(basename "$0") <command> [args]
 
 Commands:
   guest <vmid> [--destroy|--force] [-r|--dry-run]
-  install <vmid> [--forgejo] [--frigate] [--tailscale] [--force] [-r|--dry-run]
+	install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
   backup <vmid> [-r|--dry-run] [PATH...]
   compose <vmid> create|destroy|start|stop|restart [service]
   compose <vmid> logs <service>
@@ -75,7 +75,7 @@ bootstrap_command() {
 }
 
 _guest() {
-	bootstrap_command "guest.sh" jq ssh base64 ssh-keygen tee mktemp || return 1
+	bootstrap_command "guest.sh" jq ssh ssh-keygen tee mktemp || return 1
 	DRY_RUN="false"
 	local destroy="false"
 	local force="false"
@@ -123,6 +123,7 @@ _guest() {
 		return $?
 	fi
 	if [[ "${force}" == "true" ]]; then
+		guest_force_preflight || return 1
 		echo "_guest:: --force; destroy configured VMID ${GUEST_VMID} first"
 		if ! destroy_guest; then
 			echo "_guest:: --force; destroy failed, refusing to provision" >&2
@@ -186,7 +187,7 @@ _install() {
 }
 
 _backup() {
-	bootstrap_command "backup.sh" jq rsync ssh date mktemp mkdir mv || return 1
+	bootstrap_command "backup.sh" jq rsync ssh date mktemp mkdir mv find || return 1
 	DRY_RUN="false"
 	SELECTED_PATHS=()
 	local vmid=""
@@ -226,6 +227,9 @@ _backup() {
 	fi
 	validate_absolute_path "backups directory" "${BACKUPS_DIR}" || return 1
 	export BACKUPS_DIR
+	if [[ "${GUEST_TYPE}" == "opnsense" ]] && [[ "${DRY_RUN}" != "true" ]]; then
+		require_commands curl age sha256sum || return 1
+	fi
 	run_backup
 
 	return $?
@@ -302,7 +306,6 @@ main() {
 		return 1
 		;;
 	esac
-
 	return $?
 }
 

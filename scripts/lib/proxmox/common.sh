@@ -88,12 +88,70 @@ pve_upload_secrets() {
 pve_run_remote_script() {
 	local script_path="$1"
 	local remote_secrets="${2:-}"
+
+	if [[ -n "${remote_secrets}" ]]; then
+		pve_run_remote_files \
+			--env "SECRETS_FILE=${remote_secrets}" \
+			"${script_path}"
+	else
+		pve_run_remote_files "${script_path}"
+	fi
+
+	return $?
+}
+
+# Bundle files, encode, and run via run-script on PVE_HOST.
+#
+# Inputs:
+# - Optional --env KEY=VAL pairs
+# - One or more absolute file paths to bundle
+# - Optional -- followed by remote argv for the bundled entry script
+#
+# Reads environment:
+# - PVE_HOST, REPO_ROOT, BLUE_ZONE_SSH_CONFIG
+#
+# Returns:
+# - 0 on success
+# - 1 on bundle or remote failure
+pve_run_remote_files() {
+	local env_assignments=()
+	local files=()
+	local args=()
+	local collecting="files"
+	local token
 	local bundle
 	local script_base64
 	local runner
 	local remote_command
+	local remote_args=()
 
-	bundle="$(bundle_files_to_temp "${script_path}")" || return 1
+	while [[ $# -gt 0 ]]; do
+		token="$1"
+		shift
+		case "${token}" in
+		--env)
+			env_assignments+=("$1")
+			shift
+			;;
+		--)
+			collecting="args"
+			;;
+		*)
+			if [[ "${collecting}" == "files" ]]; then
+				files+=("${token}")
+			else
+				args+=("${token}")
+			fi
+			;;
+		esac
+	done
+
+	if [[ "${#files[@]}" -eq 0 ]]; then
+		echo "pve_run_remote_files:: at least one script file is required" >&2
+		return 1
+	fi
+
+	bundle="$(bundle_files_to_temp "${files[@]}")" || return 1
 	script_base64="$(base64_encode_file "${bundle}")" || {
 		rm -f "${bundle}"
 		return 1
@@ -101,14 +159,14 @@ pve_run_remote_script() {
 	rm -f "${bundle}"
 
 	runner="$(cat "${REPO_ROOT}/scripts/remote/run-script.sh")" || return 1
-	if [[ -n "${remote_secrets}" ]]; then
-		remote_command="$(remote_shell_cmd \
-			env \
-			"SECRETS_FILE=${remote_secrets}" \
-			bash -c "${runner}" run-script "${script_base64}")" || return 1
+	remote_args=(bash -c "${runner}" run-script "${script_base64}")
+	if [[ "${#args[@]}" -gt 0 ]]; then
+		remote_args+=("${args[@]}")
+	fi
+	if [[ "${#env_assignments[@]}" -gt 0 ]]; then
+		remote_command="$(remote_shell_cmd env "${env_assignments[@]}" "${remote_args[@]}")" || return 1
 	else
-		remote_command="$(remote_shell_cmd \
-			bash -c "${runner}" run-script "${script_base64}")" || return 1
+		remote_command="$(remote_shell_cmd "${remote_args[@]}")" || return 1
 	fi
 	pve_ssh "${remote_command}"
 

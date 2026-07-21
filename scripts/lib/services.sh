@@ -5,7 +5,7 @@
 
 source "${BASH_SOURCE%/*}/../../config/default-values.sh"
 
-SUPPORTED_INSTALL_SERVICES=(forgejo frigate tailscale)
+SUPPORTED_INSTALL_SERVICES=(forgejo frigate)
 SERVICE_STAGING_DIR="${SERVICE_STAGING_DIR:-${DEFAULT_SERVICE_STAGING_DIR}}"
 
 list_install_services() {
@@ -64,11 +64,6 @@ _service_load() {
 		_svc_assets+=("${root}/config.yaml")
 		_svc_dirs=("${data}/config" "${data}/media" "${data}")
 		_svc_files+=("${root}/config.yaml|${data}/config/config.yaml")
-		;;
-	tailscale)
-		_svc_assets+=("${root}/99-blue-zone-tailscale.conf")
-		_svc_dirs+=("/etc/sysctl.d")
-		_svc_files+=("${root}/99-blue-zone-tailscale.conf|${DEFAULT_TAILSCALE_SYSCTL_PATH}|sysctl")
 		;;
 	esac
 

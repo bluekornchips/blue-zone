@@ -54,8 +54,10 @@ EOF
 
 write_mock_ssh_keys() {
 	mkdir -p "${SSH_KEYS_DIR}"
-	printf 'mock key file\n' >"${SSH_KEYS_DIR}/blue-zone_ed25519"
-	printf 'ssh-ed25519 AAAA mock\n' >"${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
+	printf 'mock-private-key\n' >"${SSH_KEYS_DIR}/blue-zone_ed25519"
+	chmod 0600 "${SSH_KEYS_DIR}/blue-zone_ed25519"
+	printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s=\n' \
+		>"${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
 }
 
 # File-backed qm stub. Needs CONF_DIR.

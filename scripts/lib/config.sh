@@ -6,15 +6,23 @@
 
 source "${BASH_SOURCE%/*}/../../config/default-values.sh"
 source "${BASH_SOURCE%/*}/validate.sh"
+# shellcheck disable=SC1091
+source "${BASH_SOURCE%/*}/../guests/debian.sh"
+# shellcheck disable=SC1091
+source "${BASH_SOURCE%/*}/../guests/lxc.sh"
+# shellcheck disable=SC1091
+source "${BASH_SOURCE%/*}/../guests/opnsense.sh"
 
 # Resolve the workstation blue-zone home directory.
 #
 # Layout:
-#   <home>/ssh/                      shared managed guest keys
+#   <home>/ssh/                      optional operator keys
 #   <home>/backups/<epoch>/          completed backup runs
 #   <home>/proxmox/                  node harden, Tailscale, notifications
 #   <home>/guests/<vmid>/guest.json
 #   <home>/guests/<vmid>/backup-paths.json
+#   <home>/guests/<vmid>/<profile>/secrets.env
+#   <home>/guests/<vmid>/opnsense/   API secrets and config.xml.age
 #
 # Override with BLUE_ZONE_HOME.
 blue_zone_home() {
@@ -83,6 +91,7 @@ proxmox_dir() {
 
 default_backups_dir() {
 	local home
+
 	home="$(blue_zone_home)" || return 1
 	printf '%s/backups' "${home}"
 
@@ -118,7 +127,48 @@ load_secrets_env() {
 	return 0
 }
 
+# Parse fields shared by QM guest types.
+guest_qm_parse_config() {
+	local config="$1"
+
+	GUEST_CONFIG_TEMPLATE="$(jq -er --argjson d "${DEFAULT_TEMPLATE}" \
+		'(.template // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
+	GUEST_CONFIG_DATA_DISK="$(jq -er '(.data_disk // "") | select(type == "string")' "${config}")" || return 1
+	validate_positive_int "template" "${GUEST_CONFIG_TEMPLATE}" 100 "${VMID_MAX}" || return 1
+	validate_data_disk_path "${GUEST_CONFIG_DATA_DISK}" || return 1
+	if [[ "${GUEST_CONFIG_VMID}" == "${GUEST_CONFIG_TEMPLATE}" ]]; then
+		echo "load_guest_config:: guest VMID ${GUEST_CONFIG_VMID} cannot equal template ${GUEST_CONFIG_TEMPLATE}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+# Dispatch config parsing to the selected guest type.
+guest_config_type_call() {
+	local fn="guest_${GUEST_TYPE}_parse_config"
+
+	if ! declare -F "${fn}" >/dev/null; then
+		echo "load_guest_config:: unsupported type '${GUEST_TYPE}'" >&2
+		return 1
+	fi
+	"${fn}" "$@"
+
+	return $?
+}
+
 # Load one guest configuration from guests/<vmid>/guest.json.
+#
+# Inputs:
+# - $1: VMID
+#
+# Side Effects:
+# - Exports GUEST_* / MEMORY_MB / CORES and type-specific globals
+# - Loads secrets.env and optional profile secrets.env
+#
+# Returns:
+# - 0 when config is valid
+# - 1 on missing or invalid config
 load_guest_config() {
 	local vmid="$1"
 	local config
@@ -131,75 +181,100 @@ load_guest_config() {
 		return 1
 	fi
 
-	local type
-	type="$(jq -er '.type | select(type == "string")' "${config}")" || return 1
+	local guest_type
+	guest_type="$(jq -er '.type | select(type == "string")' "${config}")" || return 1
 	local pve_host
 	pve_host="$(jq -er '.pve_host | select(type == "string")' "${config}")" || return 1
 	local name
 	name="$(jq -er '.name | select(type == "string")' "${config}")" || return 1
-	local guest_user
-	guest_user="$(jq -er '.guest_user | select(type == "string")' "${config}")" || return 1
 	local storage
 	storage="$(jq -er --arg d "${DEFAULT_STORAGE}" \
 		'(.storage // $d) | select(type == "string")' "${config}")" || return 1
-	local template
-	template="$(jq -er --argjson d "${DEFAULT_TEMPLATE}" \
-		'(.template // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
-	local memory_mb
-	memory_mb="$(jq -er --argjson d "${DEFAULT_MEMORY_MB}" \
-		'(.memory_mb // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
-	local cores
-	cores="$(jq -er --argjson d "${DEFAULT_CORES}" \
-		'(.cores // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
-	local data_disk
-	data_disk="$(jq -er '(.data_disk // "") | select(type == "string")' "${config}")" || return 1
-	local ip
-	ip="$(jq -er '(.ip // "") | select(type == "string")' "${config}")" || return 1
+	local static_ip
+	static_ip="$(jq -er '(.ip // "") | select(type == "string")' "${config}")" || return 1
 	local gateway
 	gateway="$(jq -er '(.gateway // "") | select(type == "string")' "${config}")" || return 1
 
-	if [[ -z "${type}" || -z "${pve_host}" || -z "${name}" || -z "${guest_user}" ]]; then
-		echo "load_guest_config:: type, pve_host, name, and guest_user are required in ${config}" >&2
+	if [[ -z "${guest_type}" || -z "${pve_host}" || -z "${name}" ]]; then
+		echo "load_guest_config:: type, pve_host, and name are required in ${config}" >&2
 		return 1
 	fi
-
-	validate_provisioner_type "${type}" || return 1
+	validate_provisioner_type "${guest_type}" || return 1
 	require_ssh_config_host "${pve_host}" || return 1
 	require_ssh_config_host "${name}" || return 1
-	validate_linux_username "${guest_user}" || return 1
 	validate_storage_name "${storage}" || return 1
-	validate_positive_int "template" "${template}" 100 "${VMID_MAX}" || return 1
-	validate_positive_int "memory_mb" "${memory_mb}" 512 1048576 || return 1
-	validate_positive_int "cores" "${cores}" 1 512 || return 1
-	validate_data_disk_path "${data_disk}" || return 1
 
-	if [[ "${vmid}" == "${template}" ]]; then
-		echo "load_guest_config:: guest VMID ${vmid} cannot equal template ${template}" >&2
-		return 1
-	fi
-	if [[ (-n "${ip}" && -z "${gateway}") || (-z "${ip}" && -n "${gateway}") ]]; then
+	if [[ (-n "${static_ip}" && -z "${gateway}") || (-z "${static_ip}" && -n "${gateway}") ]]; then
 		echo "load_guest_config:: ip and gateway must be set together in ${config}" >&2
 		return 1
 	fi
-	if [[ -n "${ip}" ]]; then
-		validate_cidr "${ip}" || return 1
+	if [[ -n "${static_ip}" ]]; then
+		validate_cidr "${static_ip}" || return 1
 		validate_ipv4 "${gateway}" || return 1
 	fi
 
-	GUEST_TYPE="${type}"
+	GUEST_TYPE="${guest_type}"
+	GUEST_CONFIG_VMID="${vmid}"
+	GUEST_CONFIG_STATIC_IP="${static_ip}"
+	GUEST_CONFIG_GATEWAY="${gateway}"
+	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_MEMORY_MB}"
+	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_CORES}"
+	GUEST_CONFIG_TEMPLATE="${DEFAULT_TEMPLATE}"
+	GUEST_CONFIG_DATA_DISK=""
+	GUEST_CONFIG_STARTUP=""
+	GUEST_CONFIG_NICS_JSON="[]"
+	GUEST_CONFIG_LXC_PROFILE=""
+	GUEST_CONFIG_LXC_BRIDGE=""
+	GUEST_CONFIG_LXC_OSTEMPLATE=""
+	GUEST_CONFIG_LXC_STATE_PATH=""
+	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_LXC_ROOTFS_GB}"
+	guest_config_type_call "${config}" || return 1
+
+	local memory_mb
+	memory_mb="$(jq -er --argjson d "${GUEST_CONFIG_MEMORY_DEFAULT}" \
+		'(.memory_mb // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
+	local cores
+	cores="$(jq -er --argjson d "${GUEST_CONFIG_CORES_DEFAULT}" \
+		'(.cores // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
+	validate_positive_int "memory_mb" "${memory_mb}" 512 1048576 || return 1
+	validate_positive_int "cores" "${cores}" 1 512 || return 1
+
+	if [[ "${guest_type}" == "lxc" && -n "${GUEST_CONFIG_LXC_PROFILE}" ]]; then
+		load_secrets_env "$(guest_dir "${vmid}")/${GUEST_CONFIG_LXC_PROFILE}/secrets.env" || return 1
+	fi
+
 	PVE_HOST="${pve_host}"
 	GUEST_NAME="${name}"
-	GUEST_USER="${guest_user}"
+	case "${guest_type}" in
+	debian | lxc)
+		GUEST_USER="${DEFAULT_GUEST_USER}"
+		;;
+	opnsense)
+		GUEST_USER=""
+		;;
+	esac
 	GUEST_VMID="${vmid}"
 	GUEST_STORAGE="${storage}"
-	GUEST_TEMPLATE="${template}"
+	GUEST_TEMPLATE="${GUEST_CONFIG_TEMPLATE}"
 	MEMORY_MB="${memory_mb}"
 	CORES="${cores}"
-	DATA_DISK="${data_disk}"
-	STATIC_IP="${ip}"
+	DATA_DISK="${GUEST_CONFIG_DATA_DISK}"
+	STATIC_IP="${static_ip}"
 	GATEWAY="${gateway}"
+	GUEST_STARTUP="${GUEST_CONFIG_STARTUP}"
+	GUEST_NICS_JSON="${GUEST_CONFIG_NICS_JSON}"
 	export GUEST_TYPE PVE_HOST GUEST_NAME GUEST_USER GUEST_VMID GUEST_STORAGE
 	export GUEST_TEMPLATE MEMORY_MB CORES DATA_DISK STATIC_IP GATEWAY
+	export GUEST_STARTUP GUEST_NICS_JSON
+
+	if [[ "${guest_type}" == "lxc" ]]; then
+		LXC_PROFILE="${GUEST_CONFIG_LXC_PROFILE}"
+		LXC_BRIDGE="${GUEST_CONFIG_LXC_BRIDGE}"
+		LXC_OSTEMPLATE="${GUEST_CONFIG_LXC_OSTEMPLATE}"
+		LXC_STATE_PATH="${GUEST_CONFIG_LXC_STATE_PATH}"
+		LXC_ROOTFS_GB="${GUEST_CONFIG_LXC_ROOTFS_GB}"
+		export LXC_PROFILE LXC_BRIDGE LXC_OSTEMPLATE LXC_STATE_PATH LXC_ROOTFS_GB
+	fi
 
 	return 0
 }

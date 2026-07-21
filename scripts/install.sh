@@ -39,7 +39,7 @@ preflight_install_guest() {
 		return 0
 	fi
 	if ! guest_ssh true; then
-		echo "preflight_install_guest:: passwordless sudo is required" >&2
+		echo "preflight_install_guest:: guest must be reachable as root with the managed SSH key" >&2
 		return 1
 	fi
 	if guest_ssh docker compose version >/dev/null 2>&1; then
@@ -168,29 +168,6 @@ confirm_overwrite() {
 		return 1
 		;;
 	esac
-}
-
-# Validate Tailscale sysctl content before host publish.
-#
-# Inputs:
-# - $1: local sysctl file path
-validate_tailscale_sysctl() {
-	local path="$1"
-
-	if [[ ! -f "${path}" ]]; then
-		echo "validate_tailscale_sysctl:: missing ${path}" >&2
-		return 1
-	fi
-	if ! grep -Eq '^[[:space:]]*net\.ipv4\.ip_forward[[:space:]]*=[[:space:]]*1[[:space:]]*$' "${path}"; then
-		echo "validate_tailscale_sysctl:: missing net.ipv4.ip_forward = 1" >&2
-		return 1
-	fi
-	if ! grep -Eq '^[[:space:]]*net\.ipv6\.conf\.all\.forwarding[[:space:]]*=[[:space:]]*1[[:space:]]*$' "${path}"; then
-		echo "validate_tailscale_sysctl:: missing net.ipv6.conf.all.forwarding = 1" >&2
-		return 1
-	fi
-
-	return 0
 }
 
 # Record a published destination for later rollback.
@@ -357,6 +334,7 @@ publish_local_file() {
 	esac
 
 	publish_staged_file "${remote_temp}" "${destination}" "${source_label}" "${hook}"
+
 	return $?
 }
 
@@ -385,6 +363,7 @@ copy_file() {
 	fi
 
 	publish_local_file "${local_source}" "${destination}" "${source}" ""
+
 	return $?
 }
 
@@ -419,7 +398,7 @@ ensure_service_secrets_env() {
 	local dest="/opt/blue-zone/data/${name}/secrets.env"
 
 	case "${name}" in
-	frigate | tailscale) ;;
+	frigate) ;;
 	*)
 		return 0
 		;;
@@ -490,9 +469,6 @@ stage_selected_services() {
 			[[ -n "${pair}" ]] || continue
 			_parse_install_row "${pair}"
 			local_source="${REPO_ROOT}/${INSTALL_ROW_SOURCE}"
-			if [[ "${INSTALL_ROW_HOOK}" == "sysctl" ]]; then
-				validate_tailscale_sysctl "${local_source}" || return 1
-			fi
 			relative="${INSTALL_ROW_DESTINATION#/}"
 			staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
 			staged_dir="$(dirname "${staged_path}")" || return 1
@@ -546,10 +522,6 @@ dry_run_prepare_program() {
 	while IFS= read -r pair; do
 		[[ -n "${pair}" ]] || continue
 		_parse_install_row "${pair}"
-		if [[ "${INSTALL_ROW_HOOK}" == "sysctl" ]]; then
-			validate_tailscale_sysctl "${REPO_ROOT}/${INSTALL_ROW_SOURCE}" || return 1
-			dry_run_note "prepare_program" "would apply ${INSTALL_ROW_DESTINATION}" || true
-		fi
 		copy_file "${INSTALL_ROW_SOURCE}" "${INSTALL_ROW_DESTINATION}" || return 1
 	done < <(service_install_files "${name}")
 
@@ -569,8 +541,8 @@ run_install() {
 	preflight_install_guest || return 1
 	ensure_docker || return 1
 
+	local service
 	if [[ "${DRY_RUN}" == "true" ]]; then
-		local service
 		for service in "${SELECTED_PROGRAMS[@]}"; do
 			dry_run_prepare_program "${service}" || return 1
 		done
@@ -588,7 +560,6 @@ run_install() {
 		return 1
 	fi
 
-	local service
 	for service in "${SELECTED_PROGRAMS[@]}"; do
 		if ! copy_local_overrides "${service}" "${GUEST_VMID}"; then
 			rollback_install_publishes

@@ -11,8 +11,7 @@ GUEST_EXISTS="${GUEST_EXISTS-}"
 MEMORY_MB="${MEMORY_MB-}"
 CORES="${CORES-}"
 KVM="${KVM-}"
-CIUSER="${CIUSER-}"
-PUBKEY_FILE="${PUBKEY_FILE-}"
+PUBKEY_BASE64="${PUBKEY_BASE64-}"
 STATIC_IP="${STATIC_IP-}"
 GATEWAY="${GATEWAY-}"
 DATA_DISK="${DATA_DISK-}"
@@ -21,19 +20,6 @@ SNIPPET_NAME="${SNIPPET_NAME-}"
 SNIPPET_STORAGE="${SNIPPET_STORAGE-}"
 WAIT_IP_SECONDS="${WAIT_IP_SECONDS-}"
 WAIT_IP_SLEEP="${WAIT_IP_SLEEP-}"
-
-qm_status_state() {
-	local vmid="$1"
-	local output
-	output="$(qm status "${vmid}")" || return 1
-	local label
-	local state
-	read -r label state _ <<<"${output}" || return 1
-	[[ "${label}" == "status:" && -n "${state}" ]] || return 1
-	printf '%s\n' "${state}"
-
-	return 0
-}
 
 ensure_agent_vendor() {
 	mkdir -p "${SNIPPETS_DIR}" || return 1
@@ -45,11 +31,7 @@ ensure_agent_vendor() {
 
 ensure_guest() {
 	if [[ "${GUEST_EXISTS}" == "true" ]]; then
-		local state
-		state="$(qm_status_state "${VMID}")" || return 1
-		if [[ "${state}" != "running" ]]; then
-			qm start "${VMID}" || return 1
-		fi
+		proxmox_ensure_running qm "${VMID}" || return 1
 		echo "ensure_guest:: managed configuration matches"
 		return 0
 	fi
@@ -57,15 +39,24 @@ ensure_guest() {
 	echo "ensure_guest:: clone managed guest ${VMID}"
 	qm clone "${TEMPLATE_ID}" "${VMID}" --name "${NAME}" || return 1
 	journal_record guest
-	qm set "${VMID}" --tags blue-zone || return 1
-	qm set "${VMID}" --name "${NAME}" || return 1
-	qm set "${VMID}" --memory "${MEMORY_MB}" || return 1
-	qm set "${VMID}" --cores "${CORES}" || return 1
-	qm set "${VMID}" --agent enabled=1 || return 1
-	qm set "${VMID}" --onboot 1 || return 1
-	qm set "${VMID}" --kvm "${KVM}" || return 1
-	qm set "${VMID}" --ciuser "${CIUSER}" || return 1
-	qm set "${VMID}" --sshkeys "${PUBKEY_FILE}" || return 1
+	qm_apply_base_settings "${VMID}" || return 1
+	qm set "${VMID}" --ciuser "${DEFAULT_GUEST_USER}" || return 1
+	local sshkeys_file
+	local pubkey
+	sshkeys_file="$(mktemp "${TMPDIR:-/tmp}/blue-zone-sshkeys.XXXXXX")" || return 1
+	pubkey="$(printf '%s' "${PUBKEY_BASE64}" | base64 -d)" || {
+		rm -f "${sshkeys_file}"
+		return 1
+	}
+	printf '%s\n' "${pubkey}" >"${sshkeys_file}" || {
+		rm -f "${sshkeys_file}"
+		return 1
+	}
+	qm set "${VMID}" --sshkeys "${sshkeys_file}" || {
+		rm -f "${sshkeys_file}"
+		return 1
+	}
+	rm -f "${sshkeys_file}"
 	if [[ -n "${STATIC_IP}" ]]; then
 		qm set "${VMID}" --ipconfig0 "ip=${STATIC_IP},gw=${GATEWAY}" || return 1
 	else

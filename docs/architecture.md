@@ -5,8 +5,11 @@
 ```mermaid
 flowchart TD
   workstation -->|SSH using operator config| proxmox[Proxmox node]
-  proxmox -->|qm clone, set, start, stop, destroy| guest[managed Debian guest]
-  guest -->|remote sudo for files, Docker, and rsync| data["service data below /opt/blue-zone"]
+  proxmox -->|qm clone, set, start, stop, destroy| guest[managed Debian or OPNsense VM]
+  proxmox -->|pct create, set, start, stop, destroy| lxc[managed LXC profile]
+  guest -->|root SSH with managed key for files, Docker, and rsync| data["service data below /opt/blue-zone"]
+  guest -->|guest agent config restore| opnsense[OPNsense router]
+  lxc -->|host bind mount| stateBind["/var/lib/blue-zone/guests/vmid/profile"]
 
   state["~/.blue-zone"] --> guestsTree["guests/"]
   state --> proxmoxTree["proxmox/"]
@@ -14,10 +17,16 @@ flowchart TD
 ```
 
 Private guest config lives under `~/.blue-zone/guests/<vmid>/`. Proxmox node
-Tailscale and notification config lives under `~/.blue-zone/proxmox/`. Shared
-managed guest SSH keys live under `~/.blue-zone/ssh/`. A key that belongs to
-one guest may live under that guest directory instead. Backup output lives
-under `~/.blue-zone/backups/`. The checkout contains `config/example/` only.
+Tailscale and notification config lives under `~/.blue-zone/proxmox/`. Backup
+output lives under `~/.blue-zone/backups/`. The checkout contains
+`config/example/` only.
+
+Example VMIDs in `config/example/guests/`:
+
+- `100` Debian services guest for Forgejo and Frigate
+- `101` unprivileged Tailscale LXC exit node and LAN subnet router
+- `102` unprivileged LM Studio LXC with shared host NVIDIA devices
+- `200` OPNsense router with ordered NICs and age-encrypted config
 
 ## Local modules
 
@@ -31,14 +40,15 @@ dispatches commands.
 
 `scripts/lib/validate.sh` validates untrusted CLI and JSON values.
 
-`scripts/lib/services.sh` defines the service contract shared by install and
-Compose commands.
+`scripts/lib/services.sh` defines the Docker service contract shared by
+install and Compose commands for Forgejo and Frigate.
 
 `scripts/lib/common.sh` sources those libraries and defines small shared CLI
 helpers.
 
-`scripts/guest.sh` and `scripts/guests/` own guest lifecycle. They pair with
-`~/.blue-zone/guests/`.
+`scripts/guest.sh` owns shared guest orchestration. Type hooks live in
+`scripts/guests/{debian,lxc,opnsense}.sh`. Remote provisioners live under
+`scripts/guests/<type>/`. Config pairs with `~/.blue-zone/guests/`.
 
 `scripts/proxmox.sh` orchestrates node setup. Modules under
 `scripts/lib/proxmox/` and remotes `scripts/remote/proxmox-*.sh` own harden,
@@ -50,11 +60,14 @@ applies the "if not set, use the default" formula itself at the point of
 use, for example `CORES="${CORES:-${DEFAULT_CORES}}"`, so a value set
 earlier by the environment or by another script always wins. Local scripts
 source it directly. Scripts shipped alone to a remote host, such as
-`scripts/guests/debian/provision.sh` and `scripts/remote/docker.sh`, have its
+`scripts/guests/debian/provision.sh`, `scripts/guests/lxc/provision.sh`,
+OPNsense provision modules, and `scripts/remote/docker.sh`, have its
 content bundled ahead of them before encoding, since a remote host has no
 checkout to source from.
 
 ## Guest lifecycle
+
+### Debian
 
 Provisioning sends one encoded provision script to the configured Proxmox SSH
 alias. The node-side script completes read-only preflight first:
@@ -63,17 +76,17 @@ alias. The node-side script completes read-only preflight first:
 2. Query guest and template configuration.
 3. Require exact names, template state, and the `blue-zone` tag.
 4. Validate the optional disk and compare resolved identity exactly.
-5. Compare cloud-init user, SSH key, agent, sizing, network, and vendor data.
+5. Compare cloud-init user, agent, sizing, network, and vendor data.
 6. Validate cached image provenance.
 
 Only then may it download an image, create a marked template, clone a marked
-guest, write a snippet, attach a disk, enable start-at-boot, and start the
-guest. New templates grow the cloud image by `DEFAULT_DISK_GB` and use lean
-template memory and core defaults from `config/default-values.sh`.
+guest, write a snippet, attach an optional data disk, enable start-at-boot, and
+start the guest. New templates grow the cloud image by `DEFAULT_DISK_GB` and
+use lean template memory and core defaults from `config/default-values.sh`.
 
-Cloud-init vendor data locks root, disables root SSH password login, and
-grants the guest service account passwordless sudo. Guest access is SSH key
-only.
+Cloud-init vendor data enables key-only root SSH with the managed public key
+and installs qemu-guest-agent. Workstation guest SSH uses root with the managed
+private key and BatchMode.
 
 Resources created during a failed run are tracked for cleanup. A data disk is
 detached before cleanup destroys a newly created guest. The provisioner never
@@ -85,8 +98,55 @@ finishes installing its own packages, such as `qemu-guest-agent`, so a caller
 that runs its own apt-get right after SSH succeeds, such as install's Docker
 setup, would otherwise race that install for the dpkg lock.
 
+### LXC profiles
+
+LM Studio and Tailscale use one shared unprivileged LXC provisioner under
+`scripts/guests/lxc/`, with profile helpers in `lmstudio.sh` and `tailscale.sh`.
+The CT root on configured guest storage, examples use `local-lvm`, is disposable.
+Durable state lives only on a host bind mount under
+`/var/lib/blue-zone/guests/<vmid>/<profile>`:
+
+- LM Studio mounts to `/root/.lmstudio`
+- Tailscale mounts to `/var/lib/tailscale`
+
+Preflight validates profile, bridge, ostemplate, rootfs size, static network,
+state path prefix, and required host devices. LM Studio requires an active host
+NVIDIA driver and discovered `/dev/nvidia*` nodes. Tailscale requires
+`/dev/net/tun` and a real `TS_AUTHKEY`. Provision refuses unmanaged CTs and
+configuration drift. `--force` destroys only the managed CT root and never
+deletes the bind path. Destroy refuses privileged CTs.
+
+When a managed CT already exists and matches desired config, provision starts
+it only and skips profile bootstrap. Bootstrap of Tailscale or LM Studio runs on
+create. Use `--force` to rebuild the disposable root and re-bootstrap.
+Create always installs the managed root SSH key from the workstation public
+key. Debian guests use the same key model via cloud-init and `qm set --sshkeys`.
+
+Native packages run under systemd inside the CT. Docker nesting is not used.
+
+### OPNsense
+
+OPNsense does not offer a reliable stock unattended installer. Operators bake a
+managed golden template once from a checksum-pinned official ISO with
+`os-qemu-guest-agent` installed and enabled. Provisioning never creates that
+template and never silently adopts an unmanaged VM.
+
+Preflight requires the golden template VMID, expected name
+`blue-zone-opnsense-cloud`, `blue-zone` tag, template state, and guest agent.
+Guest `guest.json` supplies ordered NIC definitions. Default shape is two
+VirtIO NICs, early startup order, 4 GiB RAM, and 2 cores. Bridge names remain
+private. Full router state is restored only from age-encrypted `config.xml`.
+
+After clone and start, the workstation decrypts config to a mode-0600 temporary
+file, uploads it, and runs `scripts/remote/opnsense-restore.sh` on the node.
+That script attaches a temporary ISO and uses guest-exec to install
+`/conf/config.xml`, then reboots. Temporary plaintext is always removed.
+`--force` requires an existing encrypted backup before destroying the managed
+VMID.
+
 Destroy queries config separately from absence handling. It refuses query
-errors, templates, unmarked guests, and name mismatches.
+errors, templates, unmarked guests, and name mismatches. LXC destroy also
+refuses privileged containers.
 
 ## Proxmox node setup
 
@@ -99,8 +159,9 @@ backups, KVM checks, and host guest-agent when the node is virtualized.
 
 ## Install and services
 
-Install validates every local asset and remote privilege access before copying
-service files. Files use guest-side `mktemp`, `tee`, and atomic rename.
+Install validates every local asset and root SSH reachability with the managed
+key before copying service files. Files use guest-side `mktemp`, `tee`, and
+atomic rename.
 
 After staging a service's tracked `docker-compose.yaml` and config, install
 also walks `~/.blue-zone/guests/<vmid>/<service>/` and pushes every file found
@@ -108,18 +169,35 @@ there to the matching path below `/opt/blue-zone/data/<service>/`. This is
 how an operator `secrets.env` or other local secret reaches the guest, without
 ever entering the checkout. A missing local directory is not an error.
 
+Install covers Forgejo and Frigate only. LM Studio and Tailscale are native LXC
+profiles provisioned by `guest`, not Docker install targets.
+
 The Compose CLI uses the same guest transport and runs each staged service
 with that service's project directory so a guest `secrets.env` beside the
 compose file is loaded. Make targets call this CLI and do not parse private
 config themselves.
 
+Tailscale stays on the dedicated LXC profile for exit-node and LAN subnet
+routing. It is not installed into OPNsense by this tool.
+
 ## Backups
 
 Backup validates all configured and selected paths before creating state. It
-uses a mode-0700 staging directory below the backup root. Remote and local
-sources are contained in separate trees. A successful atomic rename publishes
-the run with `manifest.json`. Paths come from
+uses a mode-0700 staging directory below the backup root. A successful atomic
+rename publishes the run with `manifest.json`. Paths come from
 `guests/<vmid>/backup-paths.json`.
+
+Providers:
+
+- `paths` for Debian and LXC guests. Remote and local sources are contained in
+  separate trees. LM Studio model blobs stay on the host bind mount and are
+  omitted from default backups. Tailscale state under `/var/lib/tailscale` may
+  be listed when the operator wants node identity covered.
+- `opnsense` downloads `config.xml` through the read-only backup API, validates
+  OPNsense XML, encrypts with age, records checksum metadata, copies the
+  encrypted file into `guests/<vmid>/opnsense/` for rebuild, and retains 20
+  encrypted configurations by default. `include_rrd` defaults to false. The
+  download is not stripped; backup only warns when RRD tags appear.
 
 ## Release gates
 

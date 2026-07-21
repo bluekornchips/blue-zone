@@ -15,7 +15,7 @@ setup() {
 	_setup_fake_root
 	_install_ssh
 	GUEST_NAME="test-guest"
-	GUEST_USER="test-user"
+	GUEST_USER="root"
 	export GUEST_NAME GUEST_USER
 	source "${REPO_ROOT}/scripts/lib/common.sh"
 
@@ -76,6 +76,42 @@ EOF
 	[[ "${output}" == *"<-s>"* ]]
 }
 
+@test "ensure_ssh_key:: reuses an existing managed key pair" {
+	run ensure_ssh_key
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
+}
+
+@test "ensure_ssh_key:: creates its missing key directory" {
+	rm -rf -- "${SSH_KEYS_DIR}"
+	_write_fake_bin ssh-keygen <<'EOF'
+key_path=""
+previous=""
+for argument in "$@"; do
+	if [[ "${previous}" == "-f" ]]; then
+		key_path="${argument}"
+	fi
+	previous="${argument}"
+done
+[[ -d "${key_path%/*}" ]] || exit 1
+printf 'private\n' >"${key_path}"
+printf 'ssh-ed25519 AAAA test\n' >"${key_path}.pub"
+EOF
+
+	run ensure_ssh_key
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
+	[[ "$(stat -c '%a' "${SSH_KEYS_DIR}")" == "700" ]]
+}
+
+@test "guest_ssh_pubkey_base64:: encodes the managed public key" {
+	run guest_ssh_pubkey_base64
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "$(base64 <"${SSH_KEYS_DIR}/blue-zone_ed25519.pub" | tr -d '\n')" ]]
+}
+
 @test "remote_ssh_stdin:: omits -n so callers can feed remote stdin" {
 	source /dev/stdin <<'EOF'
 ssh() {
@@ -86,10 +122,10 @@ ssh() {
 EOF
 	export -f ssh
 
-	run remote_ssh_stdin "test-user" "test-guest" tee /tmp/out
+	run remote_ssh_stdin "root" "test-guest" tee /tmp/out
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" != *"<-n>"* ]]
 	[[ "${output}" == *"<-l>"* ]]
-	[[ "${output}" == *"<test-user>"* ]]
+	[[ "${output}" == *"<root>"* ]]
 	[[ "${output}" == *"<test-guest>"* ]]
 }

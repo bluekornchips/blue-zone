@@ -1,38 +1,78 @@
 #!/usr/bin/env bash
 #
 # Provision and destroy managed Proxmox guests.
-# Owns ~/.blue-zone/guests/<vmid>/ on the workstation.
+# Uses workstation guest config under ~/.blue-zone/guests/.
+# Type hooks live in scripts/guests/{debian,lxc,opnsense}.sh.
 #
 
-remote_run_script_cmd() {
-	local script_base64="$1"
-	shift
+source "${BASH_SOURCE%/*}/lib/proxmox/common.sh"
 
-	local runner
-	runner="$(cat "${REPO_ROOT}/scripts/remote/run-script.sh")" || return 1
-	remote_shell_cmd bash -c "${runner}" run-script "${script_base64}" "$@"
+# Call guest_<type>_<suffix> when that hook exists.
+#
+# Inputs:
+# - $1: hook suffix, for example provision_env or post_provision
+# - remaining args: forwarded to the type hook
+#
+# Returns:
+# - type hook status
+# - 1 when GUEST_TYPE has no such hook
+guest_type_call() {
+	local suffix="$1"
+	shift
+	local fn="guest_${GUEST_TYPE}_${suffix}"
+
+	if ! declare -F "${fn}" >/dev/null; then
+		echo "guest_type_call:: unsupported type '${GUEST_TYPE}' for ${suffix}" >&2
+		return 1
+	fi
+	"${fn}" "$@"
 
 	return $?
 }
 
-remote_provision_cmd() {
-	local script_base64="$1"
-	shift
+# Print shared then type-specific dry-run lines for provision.
+guest_dry_run_notes() {
+	echo "run_guest:: dry-run; type ${GUEST_TYPE}, template ${GUEST_TEMPLATE}, guest ${GUEST_NAME}"
+	echo "run_guest:: dry-run; memory ${MEMORY_MB} MB, cores ${CORES}"
+	guest_type_call dry_run_notes || return 1
 
-	local runner
-	runner="$(cat "${REPO_ROOT}/scripts/remote/run-script.sh")" || return 1
-	remote_shell_cmd \
-		env \
-		"KVM=${KVM:-${DEFAULT_KVM}}" \
-		"MEMORY_MB=${MEMORY_MB}" \
-		"CORES=${CORES}" \
-		"DATA_DISK=${DATA_DISK:-}" \
-		"STATIC_IP=${STATIC_IP:-}" \
-		"GATEWAY=${GATEWAY:-}" \
-		"CIUSER=${GUEST_USER}" \
-		bash -c "${runner}" run-script "${script_base64}" "$@"
+	return 0
+}
 
-	return $?
+# Collect KEY=VAL env assignments for remote provision into GUEST_PROVISION_ENV.
+guest_provision_env() {
+	GUEST_PROVISION_ENV=(
+		"MEMORY_MB=${MEMORY_MB}"
+		"CORES=${CORES}"
+		"STATIC_IP=${STATIC_IP:-}"
+		"GATEWAY=${GATEWAY:-}"
+	)
+	guest_type_call provision_env || return 1
+
+	return 0
+}
+
+# Build the type-specific remote provision file list into GUEST_PROVISION_FILES.
+guest_provision_files() {
+	GUEST_PROVISION_FILES=(
+		"${REPO_ROOT}/config/default-values.sh"
+		"${REPO_ROOT}/scripts/remote/proxmox-config.sh"
+	)
+	guest_type_call provision_files || return 1
+
+	return 0
+}
+
+# Run type-specific safety gates before a force destroy.
+# Only types that define guest_<type>_force_preflight participate.
+guest_force_preflight() {
+	local fn="guest_${GUEST_TYPE}_force_preflight"
+
+	if declare -F "${fn}" >/dev/null; then
+		"${fn}" || return 1
+	fi
+
+	return 0
 }
 
 # Probe guest SSH on an OpenSSH Host alias until ready or timed out.
@@ -54,16 +94,15 @@ remote_provision_cmd() {
 wait_guest_ssh() {
 	local host="$1"
 	local timeout="${WAIT_SSH_SECONDS:-${DEFAULT_WAIT_SSH_SECONDS}}"
-	local started=$SECONDS
+	local started="${SECONDS}"
 	local deadline=$((started + timeout))
 	local sleep_for="${WAIT_SSH_SLEEP:-${DEFAULT_WAIT_SSH_SLEEP}}"
 	local elapsed=0
-	local last_error=""
 
 	echo "wait_guest_ssh:: wait for guest SSH; timeout ${timeout}s"
 	while ((SECONDS < deadline)); do
 		elapsed=$((SECONDS - started))
-		if last_error="$(remote_ssh "${GUEST_USER}" "${host}" true 2>&1)"; then
+		if remote_ssh "${GUEST_USER}" "${host}" true >/dev/null 2>&1; then
 			elapsed=$((SECONDS - started))
 			echo "wait_guest_ssh:: ready after ${elapsed}s"
 			return 0
@@ -77,7 +116,6 @@ wait_guest_ssh() {
 
 	elapsed=$((SECONDS - started))
 	echo "wait_guest_ssh:: timed out after ${elapsed}s" >&2
-	[[ -n "${last_error}" ]] && echo "wait_guest_ssh:: last probe failed" >&2
 
 	return 1
 }
@@ -108,100 +146,96 @@ wait_cloud_init() {
 	return 0
 }
 
+# Provision one managed guest on PVE_HOST.
+#
+# Side Effects:
+# - Bundles and runs the type provisioner over SSH
+# - Runs type post_provision hook
+#
+# Returns:
+# - 0 on success or dry-run
+# - 1 on failure
 run_guest() {
-	local provision="${REPO_ROOT}/scripts/guests/${GUEST_TYPE}/provision.sh"
-
-	if [[ ! -f "${provision}" ]]; then
-		echo "run_guest:: unsupported provisioner type '${GUEST_TYPE}'" >&2
-		return 1
-	fi
-	ensure_ssh_key || return 1
-
 	if dry_run_note "run_guest" "would provision managed VMID ${GUEST_VMID} on ${PVE_HOST}"; then
-		echo "run_guest:: dry-run; template ${GUEST_TEMPLATE}, guest ${GUEST_NAME}"
-		echo "run_guest:: dry-run; memory ${MEMORY_MB} MB, cores ${CORES}"
-		if [[ -n "${DATA_DISK}" ]]; then
-			echo "run_guest:: dry-run; would attach ${DATA_DISK} without formatting it"
-		fi
+		guest_dry_run_notes
 		return 0
 	fi
 
-	local key
-	key="$(ssh_key_path)" || return 1
-	local public_key="${key}.pub"
-	if [[ ! -f "${public_key}" ]]; then
-		echo "run_guest:: missing ${public_key}" >&2
-		return 1
-	fi
+	ensure_ssh_key || return 1
+	guest_provision_files || return 1
+	guest_provision_env || return 1
+	guest_type_call remote_args || return 1
 
-	local public_key_base64
-	public_key_base64="$(base64_encode_file "${public_key}")" || return 1
-	local provision_bundle
-	provision_bundle="$(bundle_files_to_temp \
-		"${REPO_ROOT}/config/default-values.sh" \
-		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
-		"${REPO_ROOT}/scripts/guests/debian/provision-cleanup.sh" \
-		"${REPO_ROOT}/scripts/guests/debian/provision-preflight.sh" \
-		"${REPO_ROOT}/scripts/guests/debian/provision-image-template.sh" \
-		"${REPO_ROOT}/scripts/guests/debian/provision-guest.sh" \
-		"${provision}")" || return 1
-	local script_base64
-	script_base64="$(base64_encode_file "${provision_bundle}")" || {
-		rm -f "${provision_bundle}"
-		return 1
-	}
-	rm -f "${provision_bundle}"
-	local remote_command
-	remote_command="$(remote_provision_cmd \
-		"${script_base64}" \
-		"${GUEST_VMID}" \
-		"${GUEST_NAME}" \
-		"${public_key_base64}" \
-		"${GUEST_TEMPLATE}" \
-		"${GUEST_STORAGE}")" || return 1
+	local env_args=()
+	local assignment
+	for assignment in "${GUEST_PROVISION_ENV[@]}"; do
+		env_args+=(--env "${assignment}")
+	done
 
 	echo "run_guest:: provision VMID ${GUEST_VMID} on ${PVE_HOST}"
-	if ! pve_ssh "${remote_command}"; then
+	if ! pve_run_remote_files \
+		"${env_args[@]}" \
+		"${GUEST_PROVISION_FILES[@]}" \
+		-- \
+		"${GUEST_REMOTE_ARGS[@]}"; then
 		echo "run_guest:: remote provision failed" >&2
 		return 1
 	fi
 
-	echo "run_guest:: provision finished for SSH alias ${GUEST_NAME}"
-	reset_guest_known_hosts "${GUEST_NAME}" || return 1
-	wait_guest_ssh "${GUEST_NAME}" || return 1
-	wait_cloud_init "${GUEST_NAME}" || return 1
-	echo "run_guest:: managed guest is ready as SSH alias ${GUEST_NAME}"
+	guest_type_call post_provision || return 1
 
 	return 0
 }
 
+# Destroy one managed guest on PVE_HOST.
+#
+# Side Effects:
+# - Runs unified destroy.sh with BACKEND and detach policy for GUEST_TYPE
+#
+# Returns:
+# - 0 on success or dry-run
+# - 1 on failure
 destroy_guest() {
-	local detach="false"
-	[[ -n "${DATA_DISK:-}" ]] && detach="true"
+	local backend
+	local detach
+
+	case "${GUEST_TYPE}" in
+	lxc)
+		backend="pct"
+		detach="false"
+		;;
+	debian)
+		backend="qm"
+		if [[ -n "${DATA_DISK:-}" ]]; then
+			detach="true"
+		else
+			detach="false"
+		fi
+		;;
+	opnsense)
+		backend="qm"
+		detach="false"
+		;;
+	*)
+		echo "destroy_guest:: unsupported type '${GUEST_TYPE}'" >&2
+		return 1
+		;;
+	esac
 
 	if dry_run_note "destroy_guest" \
 		"would verify marker, name, and non-template status before destroying configured VMID ${GUEST_VMID}"; then
 		return 0
 	fi
 
-	local destroy_bundle
-	destroy_bundle="$(bundle_files_to_temp \
+	echo "destroy_guest:: verify and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
+	if ! pve_run_remote_files \
+		--env "BACKEND=${backend}" \
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
-		"${REPO_ROOT}/scripts/guests/destroy.sh")" || return 1
-	local script_base64
-	script_base64="$(base64_encode_file "${destroy_bundle}")" || {
-		rm -f "${destroy_bundle}"
-		return 1
-	}
-	rm -f "${destroy_bundle}"
-	local remote_command
-	remote_command="$(remote_run_script_cmd \
-		"${script_base64}" \
+		"${REPO_ROOT}/scripts/guests/destroy.sh" \
+		-- \
 		"${GUEST_VMID}" \
 		"${GUEST_NAME}" \
-		"${detach}")" || return 1
-	echo "destroy_guest:: verify and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
-	if ! pve_ssh "${remote_command}"; then
+		"${detach}"; then
 		echo "destroy_guest:: remote safety gate or destroy failed" >&2
 		return 1
 	fi

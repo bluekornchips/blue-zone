@@ -1,8 +1,15 @@
 # blue-zone
 
-blue-zone is a Bash CLI for a small Proxmox environment. It provisions a
-managed Debian guest, installs Docker service files, hardens the Proxmox node,
-configures Tailscale and built-in notifications, and creates local backups.
+blue-zone is a Bash CLI for a small Proxmox environment. It provisions managed
+guests, installs Docker service files, hardens the Proxmox node, configures
+Tailscale and built-in notifications, and creates local backups.
+
+Supported guest profiles:
+
+- Debian service guest, example VMID 100
+- Unprivileged Tailscale LXC exit node and LAN subnet router, example VMID 101
+- Unprivileged NVIDIA LM Studio LXC, example VMID 102
+- Rebuildable OPNsense router from a golden template, example VMID 200
 
 Operator identity, addresses, SSH keys, and backup output stay outside the
 checkout.
@@ -16,23 +23,28 @@ Workstation:
 - OpenSSH
 - rsync
 - find
+- curl and age for OPNsense API backups
 - Docker with the Compose plugin for validation
 - Bats, ShellCheck, and shfmt for development
 
 Proxmox node:
 
-- Proxmox `qm` and `pvesh`
+- Proxmox `qm`, `pct`, and `pvesh`
 - wget
 - libguestfs-tools
 - jq
 - curl for Tailscale install
+- genisoimage or mkisofs for OPNsense config restore
 
-Guest baseline is Debian 12 bookworm amd64 with Docker Compose on the guest.
+Guest baseline for Debian VM profiles is Debian 12 bookworm amd64 with Docker
+Compose on the guest. LXC profiles use unprivileged Debian containers. OPNsense
+uses a separate FreeBSD lifecycle.
 
 `pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
 Each alias must set `HostName` in SSH config. The Proxmox alias must connect as
-`root` with an SSH key and `BatchMode`. Guest work uses the configured guest
-account with passwordless remote `sudo -n`, which provision creates.
+`root` with an SSH key and `BatchMode`. Linux guests connect as `root` with the
+managed key at `~/.blue-zone/ssh/blue-zone_ed25519`. Set `IdentityFile` in SSH
+config when you use a non-default key path.
 
 ## Private configuration
 
@@ -40,8 +52,6 @@ The default workstation tree is:
 
 ```text
 ~/.blue-zone/
-  ssh/blue-zone_ed25519
-  ssh/blue-zone_ed25519.pub
   backups/<epoch>/
   proxmox/
     secrets.env
@@ -50,11 +60,11 @@ The default workstation tree is:
     guest.json
     backup-paths.json
     <service>/secrets.env
+    opnsense/secrets.env
+    opnsense/config.xml.age
 ```
 
-Set `BLUE_ZONE_HOME` to replace `~/.blue-zone`. Shared managed guest keys live
-under `<home>/ssh/`. Put a key under `guests/<vmid>/ssh/` only when that key is
-for one guest, then point OpenSSH `IdentityFile` there.
+Set `BLUE_ZONE_HOME` to replace `~/.blue-zone`.
 
 Create config from the public example tree:
 
@@ -65,20 +75,27 @@ cp -a config/example/. "${home}/"
 chmod 0600 \
   "${home}/proxmox/secrets.env" \
   "${home}/guests/100/frigate/secrets.env" \
-  "${home}/guests/100/tailscale/secrets.env"
+  "${home}/guests/101/tailscale/secrets.env" \
+  "${home}/guests/200/opnsense/secrets.env"
 ```
 
 Edit those copies. Set `pve_host` and `name` to OpenSSH `Host` aliases that
-define `HostName`, `User`, and `IdentityFile` in `~/.ssh/config`. Guest
-`ip` and `gateway` may still use documentation addresses such as
-`203.0.113.10`. Do not put operator config in the checkout.
+define `HostName` and `User` in `~/.ssh/config`. For debian and LXC guests,
+SSH `User` must be `root`. Guest `ip` and
+`gateway` may still use documentation addresses such as `203.0.113.10`. Do
+not put operator config in the checkout.
 
 Managed guests start at boot (`onboot=1`). Template 9000 is baked lean: 1 GiB
 RAM, 1 core, and the cloud image grown by 8 GiB. An existing larger template
 is not resized; destroy and recreate that template if you want the new size.
 
-Root on Proxmox and on the guest is key-only and passwordless. The guest
-service account uses an SSH key.
+LXC profiles keep a disposable root on `local-lvm` and persist only profile
+state under `/var/lib/blue-zone/guests/<vmid>/<profile>` on the Proxmox host.
+OPNsense stays a rebuildable FreeBSD VM; FreeBSD cannot run in LXC.
+
+Root on Proxmox is key-only. Debian and LXC guests use key-only root SSH with
+the managed workstation key at `~/.blue-zone/ssh/blue-zone_ed25519`. Provision
+installs that public key during guest create.
 
 Example SSH config:
 
@@ -90,21 +107,29 @@ Host pve-node
 
 Host guest-node
   HostName 203.0.113.50
-  User blue-zone
+  User root
   IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
+
+Host exit-node
+  HostName 203.0.113.51
+  User root
+  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
+
+Host lmstudio-node
+  HostName 203.0.113.52
+  User root
+  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
+
+Host router-node
+  HostName 203.0.113.1
+  User root
 ```
 
-The generated shared guest key defaults to:
-
-```text
-~/.blue-zone/ssh/blue-zone_ed25519
-```
-
-`SSH_KEYS_DIR` can override that directory for tests and controlled automation.
 `BACKUPS_DIR` can override the backup output directory.
 
-Every completed backup contains `manifest.json` with the epoch and source
-paths. See [docs/restore.md](docs/restore.md) before relying on a backup.
+Every completed backup contains `manifest.json` with the epoch, guest type,
+provider, and source paths. See [docs/restore.md](docs/restore.md) before
+relying on a backup.
 
 ## Commands
 
@@ -113,8 +138,12 @@ Start with dry runs:
 ```bash
 ./scripts/bin/blue-zone.sh proxmox setup pve-node --dry-run
 ./scripts/bin/blue-zone.sh guest 100 --dry-run
-./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --tailscale --dry-run
+./scripts/bin/blue-zone.sh guest 101 --dry-run
+./scripts/bin/blue-zone.sh guest 102 --dry-run
+./scripts/bin/blue-zone.sh guest 200 --dry-run
+./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --dry-run
 ./scripts/bin/blue-zone.sh backup 100 --dry-run
+./scripts/bin/blue-zone.sh backup 200 --dry-run
 ```
 
 Run changes:
@@ -122,7 +151,7 @@ Run changes:
 ```bash
 ./scripts/bin/blue-zone.sh proxmox setup pve-node
 ./scripts/bin/blue-zone.sh guest 100
-./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --tailscale
+./scripts/bin/blue-zone.sh install 100 --forgejo --frigate
 ./scripts/bin/blue-zone.sh compose 100 create
 ./scripts/bin/blue-zone.sh compose 100 logs frigate
 ./scripts/bin/blue-zone.sh backup 100
@@ -142,7 +171,8 @@ Guests and templates without the managed tag are never adopted. Audit and
 handle such resources by hand before use.
 
 `--force` runs the same guarded destroy before provisioning. It cannot target
-a second VMID.
+a second VMID. For OPNsense, `--force` also requires a fresh
+`opnsense/config.xml.age` before replacement.
 
 ## Proxmox node setup
 
@@ -180,9 +210,11 @@ config/service/<name>/docker-compose.yaml
 config/service/<name>/  # other service-specific files
 ```
 
-The examples include Forgejo, Frigate with two generic cameras, and Tailscale.
-Frigate uses the official standard `ghcr.io/blakeblackshear/frigate:stable`
-image and the basic Docker Compose layout from its installation guide.
+The Docker Compose examples are Forgejo and Frigate with two generic cameras.
+Tailscale and LM Studio are LXC guest profiles provisioned by `guest`, not Compose
+install targets. Frigate uses the official standard
+`ghcr.io/blakeblackshear/frigate:stable` image and the basic Docker Compose
+layout from its installation guide.
 
 Workstation environment variables do not reach Compose over SSH. Each service
 Compose run uses that service's staging directory as the project directory, so
@@ -263,22 +295,93 @@ Access remains tailnet-only; use Tailscale grants or ACLs to limit which
 members can reach the host. Reset removes every existing Serve mapping on that
 host, so omit it when other mappings must remain.
 
-For a Tailscale exit-node guest, set `ip` and `gateway` in `guest.json`, put
-`TS_AUTHKEY` and `TS_EXTRA_ARGS=--advertise-exit-node` in
-`guests/<vmid>/tailscale/secrets.env`, then:
+### Tailscale exit node and LAN routes
+
+Keep Tailscale off OPNsense. LAN routing belongs on the dedicated unprivileged
+LXC profile. The CT root is disposable. Node identity lives on the host bind
+mount at `/var/lib/blue-zone/guests/<vmid>/tailscale`, mounted to
+`/var/lib/tailscale` inside the CT.
+
+Set `type` to `lxc` and `profile` to `tailscale` in `guest.json`, put
+`TS_AUTHKEY` and route args in `guests/<vmid>/tailscale/secrets.env`, then:
 
 ```bash
 vmid=101
+./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
 ./scripts/bin/blue-zone.sh guest "${vmid}"
-./scripts/bin/blue-zone.sh install "${vmid}" --tailscale --force
-./scripts/bin/blue-zone.sh compose "${vmid}" create tailscale
-./scripts/bin/blue-zone.sh compose "${vmid}" logs tailscale
 ```
 
-Install stages IP forwarding under `/etc/sysctl.d/99-blue-zone-tailscale.conf`
-and applies it. Compose uses host networking, `TS_USERSPACE=false`, and
-`TS_AUTHKEY` / `TS_EXTRA_ARGS` from `secrets.env`. State under
-`/opt/blue-zone/data/tailscale` keeps the node signed in across restarts.
+Example `TS_EXTRA_ARGS`:
+
+```bash
+TS_EXTRA_ARGS="--advertise-exit-node --advertise-routes=203.0.113.0/24"
+```
+
+Replace `203.0.113.0/24` with the real LAN CIDR. Approve the exit node and
+subnet routes in the Tailscale admin console. Set grants or ACLs so only
+intended clients can use them. On Linux clients that should use the remote
+LAN, enable route acceptance. The separate client option
+`exit-node-allow-lan-access` keeps that client's own LAN reachable while using
+the exit node. The advertised route exposes the remote LAN; the client option
+preserves the client's local LAN.
+
+Provision installs the native Tailscale package, enables forwarding inside the
+CT network namespace, passes only `/dev/net/tun`, and runs `tailscale up` with
+operator secrets. `--force` destroys only the managed CT root and keeps the
+bind mount.
+
+### LM Studio with shared NVIDIA GPU
+
+Install the NVIDIA driver on the Proxmox host first so `/dev/nvidia*` and
+`nvidia-smi` work. blue-zone does not install host drivers and does not use
+VFIO passthrough for this profile.
+
+Set `type` to `lxc` and `profile` to `lmstudio` in `guest.json`. Provision
+creates an unprivileged CT, binds host state from
+`/var/lib/blue-zone/guests/<vmid>/lmstudio` to `/root/.lmstudio`, passes only
+discovered `/dev/nvidia*` nodes, installs matching NVIDIA userspace inside the
+CT, then installs headless LM Studio llmster under systemd with the llama.cpp
+runtime. The API binds only to `127.0.0.1:1234` inside the CT and has no direct
+LAN exposure.
+
+```bash
+vmid=102
+./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
+./scripts/bin/blue-zone.sh guest "${vmid}"
+ssh -L 1234:127.0.0.1:1234 lmstudio-node
+```
+
+Keep that SSH session open, then use `http://127.0.0.1:1234` on the client.
+Model blobs stay on the host bind mount and are omitted from default backups.
+`--force` rebuilds the disposable root and leaves model state in place.
+
+### OPNsense rebuildable router
+
+OPNsense has no reliable stock unattended installer. Bake a managed golden
+template once from a checksum-pinned official ISO, install and enable
+`os-qemu-guest-agent`, mark the VM as a template named
+`blue-zone-opnsense-cloud` with the `blue-zone` tag, then point `guest.json`
+`template` at that VMID.
+
+Example defaults: 4 GiB RAM, 2 cores, early `startup` order, two VirtIO NICs
+with `net0` as LAN and `net1` as WAN. Bridge names stay private. IPs, DHCP,
+DNS, firewall, and plugin state come only from encrypted `config.xml`.
+
+```bash
+vmid=200
+# Place age-encrypted config at guests/200/opnsense/config.xml.age
+./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
+./scripts/bin/blue-zone.sh backup "${vmid}" --dry-run
+```
+
+Restore decrypts with `AGE_IDENTITY`, streams XML over SSH, installs
+`/conf/config.xml` through the guest agent, then reboots. If guest-exec fails,
+use the console importer with the attached ISO as the manual fallback.
+
+`--force` for OPNsense is controlled downtime. It verifies
+`opnsense/config.xml.age` exists under the guest tree, destroys only the exact
+managed VMID, clones the template, restores config, then stops on any failed
+gate. Test restore on isolated bridges before production cutover.
 
 Install stages each selected service under `/opt/blue-zone/data/<name>/` on
 the guest, with `docker-compose.yaml` next to that service's data and config.

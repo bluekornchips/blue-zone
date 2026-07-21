@@ -34,17 +34,6 @@ validate_vmid() {
 	return 0
 }
 
-validate_linux_username() {
-	local name="$1"
-
-	if [[ ! "${name}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
-		echo "validate_linux_username:: invalid username '${name}'" >&2
-		return 1
-	fi
-
-	return 0
-}
-
 validate_ssh_alias() {
 	local alias="$1"
 
@@ -203,6 +192,84 @@ validate_backup_path() {
 	validate_absolute_path "${label}" "${path}" || return 1
 	if [[ ! "${path}" =~ ^/[A-Za-z0-9._/+@=-]+$ ]]; then
 		echo "validate_backup_path:: ${label} contains unsafe characters" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_bridge_name() {
+	local bridge="$1"
+
+	if [[ ! "${bridge}" =~ ^[A-Za-z][A-Za-z0-9._-]{0,15}$ ]]; then
+		echo "validate_bridge_name:: invalid bridge '${bridge}'" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_lxc_profile() {
+	local profile="$1"
+
+	case "${profile}" in
+	lmstudio | tailscale)
+		return 0
+		;;
+	*)
+		echo "validate_lxc_profile:: unsupported profile '${profile}'" >&2
+		return 1
+		;;
+	esac
+}
+
+# Persistent LXC bind path must live under the guest-scoped state root.
+validate_lxc_state_path() {
+	local vmid="$1"
+	local path="$2"
+	local root="${DEFAULT_LXC_STATE_ROOT:-/var/lib/blue-zone/guests}"
+	local prefix="${root}/${vmid}"
+
+	validate_absolute_path "lxc state path" "${path}" || return 1
+	case "${path}/" in
+	"${prefix}/"*)
+		;;
+	*)
+		echo "validate_lxc_state_path:: path must be under ${prefix}" >&2
+		return 1
+		;;
+	esac
+	if [[ "${path}" == *".."* ]]; then
+		echo "validate_lxc_state_path:: parent path segments are not allowed" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_ostemplate() {
+	local template="$1"
+
+	if [[ ! "${template}" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$ ]]; then
+		echo "validate_ostemplate:: invalid ostemplate '${template}'" >&2
+		return 1
+	fi
+	if [[ "${template}" == *".."* ]]; then
+		echo "validate_ostemplate:: parent path segments are not allowed" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+validate_startup_order() {
+	local startup="$1"
+
+	if [[ -z "${startup}" ]]; then
+		return 0
+	fi
+	if [[ ! "${startup}" =~ ^order=[1-9][0-9]{0,2}(,up=[0-9]+)?(,down=[0-9]+)?$ ]]; then
+		echo "validate_startup_order:: invalid startup '${startup}'" >&2
 		return 1
 	fi
 

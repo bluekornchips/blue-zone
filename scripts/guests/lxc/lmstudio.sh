@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+#
+# LM Studio LXC profile helpers. Bundled with scripts/guests/lxc/provision.sh.
+# Inference uses llama.cpp via llmster.
+#
+
+NVIDIA_DEVICES=()
+
+lmstudio_set_mount_target() {
+	MOUNT_TARGET="/root/.lmstudio"
+
+	return 0
+}
+
+lmstudio_prepare_state() {
+	chown --no-dereference 100000:100000 "${LXC_STATE_PATH}" || return 1
+	chmod 0750 "${LXC_STATE_PATH}" || return 1
+
+	return 0
+}
+
+# Discover host NVIDIA device nodes and verify nvidia-smi.
+#
+# Side Effects:
+# - Fills NVIDIA_DEVICES with absolute /dev paths
+#
+# Returns:
+# - 0 when mandatory nodes, at least one GPU, and nvidia-smi work
+# - 1 otherwise
+discover_nvidia_devices() {
+	NVIDIA_DEVICES=()
+	local root="${HOST_DEV_ROOT:-}"
+	local mandatory
+	for mandatory in /dev/nvidiactl /dev/nvidia-uvm; do
+		if [[ ! -e "${root}${mandatory}" ]]; then
+			echo "discover_nvidia_devices:: missing mandatory ${mandatory}" >&2
+			return 1
+		fi
+		NVIDIA_DEVICES+=("${mandatory}")
+	done
+
+	local gpu_devices=()
+	local candidate
+	for candidate in "${root}"/dev/nvidia[0-9]*; do
+		[[ -e "${candidate}" ]] || continue
+		local gpu_path="${candidate#"${root}"}"
+		[[ "${gpu_path}" =~ ^/dev/nvidia[0-9]+$ ]] || continue
+		gpu_devices+=("${gpu_path}")
+	done
+	if [[ "${#gpu_devices[@]}" -eq 0 ]]; then
+		echo "discover_nvidia_devices:: missing numeric /dev/nvidiaN device" >&2
+		return 1
+	fi
+
+	local path
+	for path in "${gpu_devices[@]}"; do
+		NVIDIA_DEVICES+=("${path}")
+	done
+	if [[ -e "${root}/dev/nvidia-uvm-tools" ]]; then
+		NVIDIA_DEVICES+=("/dev/nvidia-uvm-tools")
+	fi
+	for candidate in "${root}"/dev/nvidia-caps/nvidia-cap*; do
+		[[ -e "${candidate}" ]] || continue
+		path="${candidate#"${root}"}"
+		[[ "${path}" =~ ^/dev/nvidia-caps/nvidia-cap[0-9]+$ ]] || continue
+		NVIDIA_DEVICES+=("${path}")
+	done
+	if [[ "${#NVIDIA_DEVICES[@]}" -eq 0 ]]; then
+		echo "discover_nvidia_devices:: no /dev/nvidia* nodes found" >&2
+		return 1
+	fi
+	if ! command -v nvidia-smi >/dev/null 2>&1; then
+		echo "discover_nvidia_devices:: nvidia-smi is required on the Proxmox host" >&2
+		return 1
+	fi
+	if ! nvidia-smi >/dev/null 2>&1; then
+		echo "discover_nvidia_devices:: nvidia-smi failed on the Proxmox host" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+lmstudio_devices_match() {
+	local index=0
+	local path
+	for path in "${NVIDIA_DEVICES[@]}"; do
+		if [[ "$(config_value "${GUEST_CONFIG}" "dev${index}")" != "${path}" ]]; then
+			return 1
+		fi
+		index=$((index + 1))
+	done
+
+	local actual_count=0
+	local line
+	while IFS= read -r line; do
+		if [[ "${line}" =~ ^dev[0-9]+:[[:space:]]+ ]]; then
+			actual_count=$((actual_count + 1))
+		fi
+	done <<<"${GUEST_CONFIG}"
+
+	[[ "${actual_count}" -eq "${#NVIDIA_DEVICES[@]}" ]]
+
+	return $?
+}
+
+lmstudio_preflight() {
+	discover_nvidia_devices || return 1
+	if [[ "${GUEST_EXISTS}" == "true" ]] && ! lmstudio_devices_match; then
+		echo "lmstudio_preflight:: existing CT NVIDIA device mappings drifted" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+lmstudio_attach_devices() {
+	local index=0
+	local path
+	for path in "${NVIDIA_DEVICES[@]}"; do
+		pct set "${VMID}" --"dev${index}" "${path}" || return 1
+		index=$((index + 1))
+	done
+
+	return 0
+}
+
+# Install NVIDIA userspace matching NVIDIA_DRIVER_VERSION with no kernel module.
+install_nvidia_userspace_guest() {
+	export DEBIAN_FRONTEND=noninteractive
+	apt-get update -qq || return 1
+	apt-get install -y -qq curl ca-certificates coreutils build-essential pkg-config libglvnd-dev ||
+		return 1
+	if [[ ! "${NVIDIA_DRIVER_VERSION:-}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+		echo "install_nvidia_userspace_guest:: invalid NVIDIA_DRIVER_VERSION" >&2
+		return 1
+	fi
+	local temp_dir
+	temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nvidia-userspace.XXXXXX")" || return 1
+	trap 'rm -rf "${temp_dir}"; trap - RETURN' RETURN
+	local filename="NVIDIA-Linux-x86_64-${NVIDIA_DRIVER_VERSION}.run"
+	local installer="${temp_dir}/${filename}"
+	local checksum="${installer}.sha256sum"
+	local url="https://us.download.nvidia.com/XFree86/Linux-x86_64/${NVIDIA_DRIVER_VERSION}/${filename}"
+	curl -fsSL -o "${installer}" "${url}" || return 1
+	curl -fsSL -o "${checksum}" "${url}.sha256sum" || return 1
+	(cd "${temp_dir}" && sha256sum -c "${filename}.sha256sum") || return 1
+	chmod 0755 "${installer}" || return 1
+	sh "${installer}" --no-kernel-module --silent --accept-license --no-questions || return 1
+	nvidia-smi >/dev/null || return 1
+
+	return 0
+}
+
+# Install llmster, update the llama.cpp runtime, and start the loopback API.
+install_lmstudio_guest() {
+	export DEBIAN_FRONTEND=noninteractive
+	local lmstudio_home="${LMSTUDIO_HOME:-/root/.lmstudio}"
+	local systemd_dir="${LMSTUDIO_SYSTEMD_DIR:-/etc/systemd/system}"
+	HOME="${lmstudio_home%/.lmstudio}"
+	export HOME
+	apt-get update -qq || return 1
+	apt-get install -y -qq curl ca-certificates coreutils || return 1
+	if [[ ! "${LMSTUDIO_PORT:-}" =~ ^[0-9]+$ ]] ||
+		[[ "${LMSTUDIO_PORT}" -lt 1 || "${LMSTUDIO_PORT}" -gt 65535 ]]; then
+		echo "install_lmstudio_guest:: invalid LMSTUDIO_PORT" >&2
+		return 1
+	fi
+	if [[ ! "${LMSTUDIO_INSTALL_SHA256:-}" =~ ^[a-f0-9]{64}$ ]]; then
+		echo "install_lmstudio_guest:: invalid LMSTUDIO_INSTALL_SHA256" >&2
+		return 1
+	fi
+	local temp_dir
+	temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lmstudio-install.XXXXXX")" || return 1
+	trap 'rm -rf "${temp_dir}"; trap - RETURN' RETURN
+	local install_script="${temp_dir}/install.sh"
+	curl -fsSL -o "${install_script}" https://lmstudio.ai/install.sh || return 1
+	printf '%s  %s\n' "${LMSTUDIO_INSTALL_SHA256}" "${install_script}" |
+		sha256sum -c - || return 1
+	bash "${install_script}" || return 1
+	local lms_bin="${lmstudio_home}/bin/lms"
+	if [[ ! -x "${lms_bin}" ]]; then
+		echo "install_lmstudio_guest:: missing ${lms_bin}" >&2
+		return 1
+	fi
+	"${lms_bin}" runtime update llama.cpp || return 1
+	mkdir -p "${systemd_dir}" || return 1
+	cat >"${systemd_dir}/lmstudio.service" <<EOF
+[Unit]
+Description=LM Studio Server
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+Environment="HOME=${HOME}"
+ExecStartPre=${lms_bin} daemon up
+ExecStart=${lms_bin} server start --bind 127.0.0.1 --port ${LMSTUDIO_PORT}
+ExecStop=${lms_bin} daemon down
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload || return 1
+	systemctl enable --now lmstudio.service || return 1
+
+	return 0
+}
+
+host_nvidia_driver_version() {
+	local output
+	output="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader)" || return 1
+	local version="${output%%$'\n'*}"
+	version="${version//[[:space:]]/}"
+	if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+		echo "host_nvidia_driver_version:: invalid host driver version '${version}'" >&2
+		return 1
+	fi
+	printf '%s\n' "${version}"
+
+	return 0
+}
+
+# Install NVIDIA userspace matching the host driver into the CT.
+install_nvidia_userspace() {
+	local driver_version
+	driver_version="$(host_nvidia_driver_version)" || return 1
+
+	pct exec "${VMID}" -- env NVIDIA_DRIVER_VERSION="${driver_version}" \
+		bash -c "$(declare -f install_nvidia_userspace_guest); install_nvidia_userspace_guest"
+
+	return $?
+}
+
+verify_lmstudio() {
+	local host_version
+	host_version="$(host_nvidia_driver_version)" || return 1
+	local guest_version
+	guest_version="$(pct exec "${VMID}" -- nvidia-smi \
+		--query-gpu=driver_version --format=csv,noheader)" || return 1
+	guest_version="${guest_version%%$'\n'*}"
+	guest_version="${guest_version//[[:space:]]/}"
+	if [[ "${guest_version}" != "${host_version}" ]]; then
+		echo "verify_lmstudio:: NVIDIA driver mismatch, host ${host_version}, CT ${guest_version}" >&2
+		return 1
+	fi
+	if ! pct exec "${VMID}" -- nvidia-smi >/dev/null 2>&1; then
+		echo "verify_lmstudio:: nvidia-smi failed in CT" >&2
+		return 1
+	fi
+	if ! pct exec "${VMID}" -- systemctl is-enabled --quiet lmstudio.service; then
+		echo "verify_lmstudio:: lmstudio.service is not enabled" >&2
+		return 1
+	fi
+	if ! pct exec "${VMID}" -- systemctl is-active --quiet lmstudio.service; then
+		echo "verify_lmstudio:: lmstudio.service is not active" >&2
+		return 1
+	fi
+	if ! pct exec "${VMID}" -- curl -fsS \
+		"http://127.0.0.1:${DEFAULT_LMSTUDIO_PORT}/v1/models" >/dev/null; then
+		echo "verify_lmstudio:: loopback API health check failed" >&2
+		return 1
+	fi
+	echo "verify_lmstudio:: NVIDIA and LM Studio API healthy"
+
+	return 0
+}
+
+lmstudio_health() {
+	if ! verify_lmstudio; then
+		echo "lmstudio_health:: existing CT is unhealthy; rebuild it with --force" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+# Install NVIDIA userspace, llmster, and the loopback API service.
+lmstudio_bootstrap() {
+	install_nvidia_userspace || return 1
+
+	pct exec "${VMID}" -- env \
+		LMSTUDIO_PORT="${DEFAULT_LMSTUDIO_PORT}" \
+		LMSTUDIO_INSTALL_SHA256="${DEFAULT_LMSTUDIO_INSTALL_SHA256}" \
+		bash -c "$(declare -f install_lmstudio_guest); install_lmstudio_guest" ||
+		return 1
+	verify_lmstudio || return 1
+
+	return 0
+}

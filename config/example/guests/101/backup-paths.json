@@ -1,0 +1,5 @@
+{
+  "paths": [
+    "/var/lib/tailscale"
+  ]
+}

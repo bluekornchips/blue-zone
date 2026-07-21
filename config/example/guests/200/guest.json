@@ -1,0 +1,20 @@
+{
+  "type": "opnsense",
+  "pve_host": "pve-node",
+  "name": "router-node",
+  "storage": "local-lvm",
+  "template": 9100,
+  "memory_mb": 4096,
+  "cores": 2,
+  "startup": "order=1",
+  "nics": [
+    {
+      "bridge": "vmbr0",
+      "model": "virtio"
+    },
+    {
+      "bridge": "vmbr1",
+      "model": "virtio"
+    }
+  ]
+}

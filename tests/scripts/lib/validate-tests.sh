@@ -87,3 +87,47 @@ setup() {
 	run validate_absolute_path example /opt/../etc
 	[[ "${status}" -eq 1 ]]
 }
+
+@test "validate_lxc_profile:: accepts lmstudio and tailscale only" {
+	run validate_lxc_profile "lmstudio"
+	[[ "${status}" -eq 0 ]]
+
+	run validate_lxc_profile "tailscale"
+	[[ "${status}" -eq 0 ]]
+
+	run validate_lxc_profile "frigate"
+	[[ "${status}" -eq 1 ]]
+}
+
+@test "validate_lxc_state_path:: requires guest-scoped absolute path" {
+	run validate_lxc_state_path 102 "/var/lib/blue-zone/guests/102/lmstudio"
+	[[ "${status}" -eq 0 ]]
+
+	run validate_lxc_state_path 102 "/var/lib/blue-zone/guests/101/lmstudio"
+	[[ "${status}" -eq 1 ]]
+
+	run validate_lxc_state_path 102 "/var/lib/blue-zone/guests/102/../101/lmstudio"
+	[[ "${status}" -eq 1 ]]
+}
+
+@test "validate_ostemplate:: accepts storage:vztmpl path" {
+	run validate_ostemplate "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	[[ "${status}" -eq 0 ]]
+
+	run validate_ostemplate "local:vztmpl/../etc/passwd"
+	[[ "${status}" -eq 1 ]]
+
+	run validate_ostemplate ""
+	[[ "${status}" -eq 1 ]]
+}
+
+@test "validate_startup_order:: accepts order forms" {
+	run validate_startup_order "order=1"
+	[[ "${status}" -eq 0 ]]
+
+	run validate_startup_order "order=1,up=30"
+	[[ "${status}" -eq 0 ]]
+
+	run validate_startup_order "bad"
+	[[ "${status}" -eq 1 ]]
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 
 load ../../helpers.sh
+load ../../mocks.sh
 
 setup_file() {
 	_setup_file
@@ -85,12 +86,12 @@ usage() {
 	[[ "${GUEST_TYPE}" == "debian" ]]
 	[[ "${PVE_HOST}" == "test-pve" ]]
 	[[ "${GUEST_NAME}" == "test-guest" ]]
-	[[ "${GUEST_USER}" == "test-user" ]]
+	[[ "${GUEST_USER}" == "root" ]]
 	[[ "${GUEST_VMID}" == "100" ]]
 }
 
 @test "load_guest_config:: rejects missing required fields" {
-	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","guest_user":""}\n' \
+	printf '{"type":"debian","pve_host":"test-pve","name":"","storage":"local-lvm"}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
 	run load_guest_config 100
@@ -98,8 +99,16 @@ usage() {
 	[[ "${output}" == *"required"* ]]
 }
 
+@test "load_guest_config:: ignores unknown Debian fields" {
+	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","unknown_field":"unused"}\n' \
+		>"${LOCAL_CONFIG_FILE}"
+
+	load_guest_config 100
+	[[ "${GUEST_USER}" == "root" ]]
+}
+
 @test "load_guest_config:: rejects guest and template ID collision" {
-	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","guest_user":"test-user","template":100}\n' \
+	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","template":100}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
 	run load_guest_config 100
@@ -107,12 +116,140 @@ usage() {
 	[[ "${output}" == *"cannot equal"* ]]
 }
 
+@test "load_guest_config:: loads lxc lmstudio profile defaults" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "lmstudio",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.52/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+
+	load_guest_config 100
+	[[ "${GUEST_TYPE}" == "lxc" ]]
+	[[ "${LXC_PROFILE}" == "lmstudio" ]]
+	[[ "${LXC_BRIDGE}" == "vmbr0" ]]
+	[[ "${MEMORY_MB}" == "16384" ]]
+	[[ "${CORES}" == "4" ]]
+	[[ "${LXC_ROOTFS_GB}" == "8" ]]
+	[[ "${LXC_STATE_PATH}" == "/var/lib/blue-zone/guests/100/lmstudio" ]]
+	[[ "${GUEST_USER}" == "root" ]]
+}
+
+@test "load_guest_config:: ignores unknown LXC fields" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "lmstudio",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "unknown_field": "unused",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.52/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+
+	load_guest_config 100
+	[[ "${GUEST_USER}" == "root" ]]
+}
+
+@test "load_guest_config:: loads lxc tailscale profile defaults" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale"
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\nTS_EXTRA_ARGS=--advertise-exit-node\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	load_guest_config 100
+	[[ "${LXC_PROFILE}" == "tailscale" ]]
+	[[ "${MEMORY_MB}" == "512" ]]
+	[[ "${LXC_ROOTFS_GB}" == "4" ]]
+	[[ "${TS_AUTHKEY}" == "tskey-test" ]]
+	[[ "${TS_EXTRA_ARGS}" == "--advertise-exit-node" ]]
+	[[ "${GUEST_USER}" == "root" ]]
+}
+
+@test "load_guest_config:: requires two nics for opnsense" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "opnsense",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "template": 9100,
+  "nics": [{"bridge": "vmbr0"}]
+}
+EOF
+
+	run load_guest_config 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"two nics"* ]]
+}
+
+@test "load_guest_config:: ignores unknown OPNsense fields" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "opnsense",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "unknown_field": "unused",
+  "template": 9100,
+  "nics": [
+    {"bridge": "vmbr0", "model": "virtio"},
+    {"bridge": "vmbr1", "model": "virtio"}
+  ]
+}
+EOF
+
+	load_guest_config 100
+	[[ -z "${GUEST_USER}" ]]
+}
+
+@test "load_guest_config:: loads opnsense nics and startup" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "opnsense",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "template": 9100,
+  "nics": [
+    {"bridge": "vmbr0", "model": "virtio"},
+    {"bridge": "vmbr1", "model": "virtio"}
+  ]
+}
+EOF
+
+	load_guest_config 100
+	[[ "${GUEST_TYPE}" == "opnsense" ]]
+	[[ "${MEMORY_MB}" == "4096" ]]
+	[[ "${CORES}" == "2" ]]
+	[[ "${GUEST_STARTUP}" == "order=1" ]]
+	[[ "${GUEST_NICS_JSON}" == *"vmbr0"* ]]
+	[[ "${GUEST_NICS_JSON}" == *"vmbr1"* ]]
+}
+
 @test "load_guest_config:: rejects SSH aliases without HostName" {
 	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
 Host bare-alias
   User root
 EOF
-	printf '{"type":"debian","pve_host":"bare-alias","name":"test-guest","guest_user":"test-user"}\n' \
+	printf '{"type":"debian","pve_host":"bare-alias","name":"test-guest"}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
 	run load_guest_config 100
@@ -121,91 +258,90 @@ EOF
 }
 
 @test "remote_ssh:: passes exact SSH option arguments with config file" {
-	source /dev/stdin <<'EOF'
-ssh() {
-	printf '<%s>\n' "$@"
-
-	return 0
-}
+	_setup_fake_root
+	_write_fake_bin ssh <<'EOF'
+printf '<%s>\n' "$@"
 EOF
-	export -f ssh
+	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
+	# shellcheck disable=SC2031
+	export PATH="${FAKE_ROOT}/bin:${PATH}"
 
-	run remote_ssh "test-user" "test-guest" printf '%s' "two words"
+	run remote_ssh "root" "test-guest" printf '%s' "two words"
 	[[ "${status}" -eq 0 ]]
 	local expected
 	expected="$(printf '<%s>\n' \
 		-n \
-		-i \
-		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
 		BatchMode=yes \
+		-o \
+		ConnectTimeout=5 \
+		-i \
+		"${key_path}" \
 		-F \
 		"${BLUE_ZONE_SSH_CONFIG}" \
 		-l \
-		test-user \
+		root \
 		test-guest \
 		"$(remote_shell_cmd printf '%s' "two words")")"
 	[[ "${output}" == "${expected}" ]]
 }
 
-@test "remote_ssh:: uses accept-new and ConnectTimeout without config file" {
-	unset BLUE_ZONE_SSH_CONFIG
-	source /dev/stdin <<'EOF'
-ssh() {
-	printf '<%s>\n' "$@"
-
-	return 0
-}
+@test "remote_ssh:: uses accept-new without config file" {
+	_setup_fake_root
+	_write_fake_bin ssh <<'EOF'
+printf '<%s>\n' "$@"
 EOF
-	export -f ssh
+	unset BLUE_ZONE_SSH_CONFIG
+	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
+	# shellcheck disable=SC2031
+	export PATH="${FAKE_ROOT}/bin:${PATH}"
 
-	run remote_ssh "test-user" "test-guest" true
+	run remote_ssh "root" "test-guest" true
 	[[ "${status}" -eq 0 ]]
 	local expected
 	expected="$(printf '<%s>\n' \
 		-n \
-		-i \
-		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
 		BatchMode=yes \
 		-o \
-		StrictHostKeyChecking=accept-new \
-		-o \
 		ConnectTimeout=5 \
+		-i \
+		"${key_path}" \
+		-o \
+		StrictHostKeyChecking=accept-new \
 		-l \
-		test-user \
+		root \
 		test-guest \
 		true)"
 	[[ "${output}" == "${expected}" ]]
 }
 
 @test "remote_ssh_tty:: forces pty allocation with -t before the other options" {
-	unset BLUE_ZONE_SSH_CONFIG
-	source /dev/stdin <<'EOF'
-ssh() {
-	printf '<%s>\n' "$@"
-
-	return 0
-}
+	_setup_fake_root
+	_write_fake_bin ssh <<'EOF'
+printf '<%s>\n' "$@"
 EOF
-	export -f ssh
+	unset BLUE_ZONE_SSH_CONFIG
+	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
+	# shellcheck disable=SC2031
+	export PATH="${FAKE_ROOT}/bin:${PATH}"
 
-	run remote_ssh_tty "test-user" "test-guest" true
+	run remote_ssh_tty "root" "test-guest" true
 	[[ "${status}" -eq 0 ]]
 	local expected
 	expected="$(printf '<%s>\n' \
 		-t \
 		-n \
-		-i \
-		"${SSH_KEYS_DIR}/blue-zone_ed25519" \
 		-o \
 		BatchMode=yes \
 		-o \
-		StrictHostKeyChecking=accept-new \
-		-o \
 		ConnectTimeout=5 \
+		-i \
+		"${key_path}" \
+		-o \
+		StrictHostKeyChecking=accept-new \
 		-l \
-		test-user \
+		root \
 		test-guest \
 		true)"
 	[[ "${output}" == "${expected}" ]]

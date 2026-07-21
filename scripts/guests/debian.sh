@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+#
+# Workstation-side Debian QM guest hooks for guest.sh.
+#
+
+# Parse and validate Debian-only guest config.
+guest_debian_parse_config() {
+	local config="$1"
+
+	guest_qm_parse_config "${config}" || return 1
+	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_MEMORY_MB}"
+	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_CORES}"
+
+	return 0
+}
+
+guest_debian_dry_run_notes() {
+	if [[ -n "${DATA_DISK}" ]]; then
+		echo "run_guest:: dry-run; would attach ${DATA_DISK} without formatting it"
+	fi
+
+	return 0
+}
+
+# Append Debian-only KEY=VAL entries to GUEST_PROVISION_ENV.
+guest_debian_provision_env() {
+	local pubkey_b64
+
+	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
+	GUEST_PROVISION_ENV+=(
+		"PUBKEY_BASE64=${pubkey_b64}"
+		"DATA_DISK=${DATA_DISK:-}"
+		"KVM=${KVM:-${DEFAULT_KVM}}"
+	)
+
+	return 0
+}
+
+# Append Debian remote provision modules to GUEST_PROVISION_FILES.
+guest_debian_provision_files() {
+	GUEST_PROVISION_FILES+=(
+		"${REPO_ROOT}/scripts/guests/debian/provision-cleanup.sh"
+		"${REPO_ROOT}/scripts/guests/debian/provision-preflight.sh"
+		"${REPO_ROOT}/scripts/guests/debian/provision-image-template.sh"
+		"${REPO_ROOT}/scripts/guests/debian/provision-guest.sh"
+		"${REPO_ROOT}/scripts/guests/debian/provision.sh"
+	)
+
+	return 0
+}
+
+# Set GUEST_REMOTE_ARGS for the Debian provision entrypoint.
+guest_debian_remote_args() {
+	GUEST_REMOTE_ARGS=(
+		"${GUEST_VMID}"
+		"${GUEST_NAME}"
+		"${GUEST_TEMPLATE}"
+		"${GUEST_STORAGE}"
+	)
+
+	return 0
+}
+
+guest_debian_post_provision() {
+	echo "run_guest:: provision finished for SSH alias ${GUEST_NAME}"
+	reset_guest_known_hosts "${GUEST_NAME}" || return 1
+	wait_guest_ssh "${GUEST_NAME}" || return 1
+	wait_cloud_init "${GUEST_NAME}" || return 1
+	echo "run_guest:: managed guest is ready as SSH alias ${GUEST_NAME}"
+
+	return 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+	echo "debian.sh:: library, source it, do not execute it directly" >&2
+	exit 1
+fi
