@@ -75,7 +75,15 @@ ensure_state_dir() {
 # - 0 when create and start succeed
 # - 1 on failure
 create_guest() {
+	local old_umask
+
 	echo "create_guest:: create managed LXC ${VMID}"
+	# Remote run-script.sh sets umask 077 for secrets. That makes pct create
+	# build /var/lib/lxc/<vmid> as mode 0700, and lxc-usernsexec then cannot
+	# extract the template as mapped UID 100000. Use a permissive umask only
+	# for create.
+	old_umask="$(umask)"
+	umask 022
 	if ! pct create "${VMID}" "${LXC_OSTEMPLATE}" \
 		--hostname "${NAME}" \
 		--storage "${STORAGE}" \
@@ -87,8 +95,10 @@ create_guest() {
 		--features nesting=0 \
 		--onboot 1 \
 		--start 0; then
+		umask "${old_umask}"
 		return 1
 	fi
+	umask "${old_umask}"
 	journal_record ct
 	pct set "${VMID}" --tags blue-zone || return 1
 	pct set "${VMID}" --mp0 "$(desired_mp0)" || return 1

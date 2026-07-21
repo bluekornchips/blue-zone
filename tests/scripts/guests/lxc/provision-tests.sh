@@ -88,6 +88,7 @@ create)
 		printf 'cores: %s\n' "${cores}"
 		printf 'unprivileged: 1\n'
 		printf 'onboot: 1\n'
+		printf 'create_umask: %s\n' "$(umask)"
 		[[ -n "${net0}" ]] && printf 'net0: %s\n' "${net0}"
 	} >"${cfg}"
 	;;
@@ -181,6 +182,7 @@ _run_provision() {
 }
 
 @test "provision.sh:: creates unprivileged tailscale CT with TUN and bind mount" {
+	umask 077
 	_run_provision
 	[[ "${status}" -eq 0 ]]
 	_assert_fake_call "pct <create> <101>"
@@ -188,6 +190,7 @@ _run_provision() {
 	_assert_fake_call "pct <set> <101> <--dev0> </dev/net/tun>"
 	grep -Fq -- "mp0: ${LXC_STATE_PATH},mp=/var/lib/tailscale" "${CONF_DIR}/101.config"
 	grep -Fq -- "unprivileged: 1" "${CONF_DIR}/101.config"
+	grep -Fq -- "create_umask: 0022" "${CONF_DIR}/101.config"
 	[[ -d "${LXC_STATE_PATH}" ]]
 	_assert_fake_call "chown <--no-dereference> <100000:100000> <${LXC_STATE_PATH}>"
 	[[ "${output}" == *"GUEST_IP=203.0.113.51"* ]]
