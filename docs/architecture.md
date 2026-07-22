@@ -18,15 +18,11 @@ flowchart TD
 
 Private guest config lives under `~/.blue-zone/guests/<vmid>/`. Proxmox node
 Tailscale and notification config lives under `~/.blue-zone/proxmox/`. Backup
-output lives under `~/.blue-zone/backups/`. The checkout contains
-`config/example/` only.
+output lives under `~/.blue-zone/backups/`. Operator example trees live under
+`examples/` in the checkout.
 
-Example VMIDs in `config/example/guests/`:
-
-- `100` Debian services guest for Forgejo and Frigate
-- `101` unprivileged Tailscale LXC exit node and LAN subnet router
-- `102` unprivileged LM Studio LXC with shared host NVIDIA devices
-- `200` OPNsense router with ordered NICs and age-encrypted config
+Tracked examples under `examples/guests/` are named by profile. Sample
+VMIDs and copy steps live in [docs/guests.md](guests.md).
 
 ## Local modules
 
@@ -135,7 +131,7 @@ template and never silently adopts an unmanaged VM.
 
 Preflight requires the golden template VMID, expected name
 `blue-zone-opnsense-cloud`, `blue-zone` tag, template state, and guest agent.
-Guest `guest.json` supplies ordered NIC definitions. Default shape is two
+Guest `config.json` supplies ordered NIC definitions. Default shape is two
 VirtIO NICs, early startup order, 4 GiB RAM, and 2 cores. Bridge names remain
 private. Full router state is restored only from age-encrypted `config.xml`.
 

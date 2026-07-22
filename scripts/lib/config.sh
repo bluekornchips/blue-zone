@@ -19,7 +19,7 @@ source "${BASH_SOURCE%/*}/../guests/opnsense.sh"
 #   <home>/ssh/                      optional operator keys
 #   <home>/backups/<epoch>/          completed backup runs
 #   <home>/proxmox/                  node harden, Tailscale, notifications
-#   <home>/guests/<vmid>/guest.json
+#   <home>/guests/<vmid>/config.json
 #   <home>/guests/<vmid>/backup-paths.json
 #   <home>/guests/<vmid>/<profile>/secrets.env
 #   <home>/guests/<vmid>/opnsense/   API secrets and config.xml.age
@@ -60,7 +60,7 @@ guest_config_path() {
 	local dir
 
 	dir="$(guest_dir "${vmid}")" || return 1
-	printf '%s/guest.json' "${dir}"
+	printf '%s/config.json' "${dir}"
 
 	return 0
 }
@@ -157,7 +157,7 @@ guest_config_type_call() {
 	return $?
 }
 
-# Load one guest configuration from guests/<vmid>/guest.json.
+# Load one guest configuration from guests/<vmid>/config.json.
 #
 # Inputs:
 # - $1: VMID
@@ -177,7 +177,7 @@ load_guest_config() {
 	validate_vmid "${vmid}" || return 1
 	if [[ ! -f "${config}" ]]; then
 		echo "load_guest_config:: missing ${config}" >&2
-		echo "load_guest_config:: copy config/example/guests/100/guest.json to that path and fill it in" >&2
+		echo "load_guest_config:: copy examples/guests/<profile>/config.json to that path and fill it in" >&2
 		return 1
 	fi
 

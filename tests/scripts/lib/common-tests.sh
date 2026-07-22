@@ -71,14 +71,14 @@ usage() {
 	[[ "${output}" == "${custom_keys}" ]]
 }
 
-@test "guest_config_path:: uses guests/<vmid>/guest.json under blue-zone home" {
+@test "guest_config_path:: uses guests/<vmid>/config.json under blue-zone home" {
 	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
 	run guest_config_path 100
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/.blue-zone/guests/100/guest.json" ]]
+	[[ "${output}" == "${HOME}/.blue-zone/guests/100/config.json" ]]
 }
 
 @test "load_guest_config:: exports validated guest facts" {

@@ -54,7 +54,7 @@ _setup_ssh_keys_tmpdir() {
 _setup_local_config() {
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
-	LOCAL_CONFIG_FILE="${BLUE_ZONE_HOME}/guests/100/guest.json"
+	LOCAL_CONFIG_FILE="${BLUE_ZONE_HOME}/guests/100/config.json"
 	export BLUE_ZONE_HOME LOCAL_CONFIG_FILE
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {

@@ -1,0 +1,41 @@
+# Guest profiles
+
+Operator walkthroughs for managed VMs and LXC containers. Read
+[README.md](../README.md) for requirements, private config layout, and CLI
+commands. See [architecture.md](architecture.md) for design and
+[restore.md](restore.md) for backup restore.
+
+Tracked examples live under `examples/guests/<name>/`. Copy each tree
+into `~/.blue-zone/guests/<vmid>/` for the VMID you assign on Proxmox. The
+runtime home is always keyed by VMID; example directory names are profile
+labels only.
+
+| Profile         | Example tree                                              | Sample VMID |
+| --------------- | --------------------------------------------------------- | ----------- |
+| Debian services | [examples/guests/debian](../examples/guests/debian)       | 100         |
+| Tailscale LXC   | [examples/guests/tailscale](../examples/guests/tailscale) | 101         |
+| LM Studio LXC   | [examples/guests/lmstudio](../examples/guests/lmstudio)   | 102         |
+| OPNsense        | [examples/guests/opnsense](../examples/guests/opnsense)   | 200         |
+
+## Guides
+
+- [Debian services and Frigate](guests/debian.md)
+- [Tailscale exit node and LAN routes](guests/tailscale.md)
+- [LM Studio with shared NVIDIA GPU](guests/lmstudio.md)
+- [OPNsense rebuildable router](guests/opnsense.md)
+
+## Day-to-day LXC power control
+
+To stop, start, or reboot a managed LXC on the Proxmox node, use `pct` over
+SSH to `pve_host` from `config.json`:
+
+```bash
+pve_host="$(jq -r '.pve_host' "${HOME}/.blue-zone/guests/${vmid}/config.json")"
+ssh "${pve_host}" pct stop "${vmid}"
+ssh "${pve_host}" pct start "${vmid}"
+ssh "${pve_host}" pct reboot "${vmid}"
+```
+
+Managed guests also use `onboot=1`, so they start with the Proxmox host.
+Use `./scripts/bin/blue-zone.sh guest <vmid> --destroy` or `--force` when you
+need a guarded destroy or full rebuild, not day-to-day power control.
