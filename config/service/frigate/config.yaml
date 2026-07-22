@@ -5,47 +5,79 @@ mqtt:
 auth:
   reset_admin_password: false
 
-# Remux each camera stream for high quality live view. No transcoding.
+# One ffmpeg TCP pull per camera stream. Frigate and live view reuse go2rtc.
 go2rtc:
   streams:
     camera_1:
-      - "{FRIGATE_CAMERA_1_URL}"
+      - "ffmpeg:{FRIGATE_CAMERA_1_URL}#video=copy#audio=copy"
+    camera_1_sub:
+      - "ffmpeg:{FRIGATE_CAMERA_1_SUB_URL}#video=copy#audio=copy"
     camera_2:
-      - "{FRIGATE_CAMERA_2_URL}"
+      - "ffmpeg:{FRIGATE_CAMERA_2_URL}#video=copy#audio=copy"
+    camera_2_sub:
+      - "ffmpeg:{FRIGATE_CAMERA_2_SUB_URL}#video=copy#audio=copy"
 
-# Copy camera video directly into recordings. Keep one day.
+# Video-only recordings avoid Reolink AAC timestamp glitches.
+ffmpeg:
+  output_args:
+    record: preset-record-generic
+
+# Keep motion segments for three days.
 record:
   enabled: true
   retain:
-    days: 1
-    mode: all
+    days: 3
+    mode: motion
 
-# Run person and pet detection only on the small camera streams.
+# OpenVINO on CPU beats the TFLite CPU detector without extra hardware.
 detectors:
-  cpu:
-    type: cpu
+  ov:
+    type: openvino
+    device: CPU
+
+model:
+  width: 300
+  height: 300
+  input_tensor: nhwc
+  input_pixel_format: bgr
+  path: /openvino-model/ssdlite_mobilenet_v2.xml
+  labelmap_path: /openvino-model/coco_91cl_bkgr.txt
 
 detect:
   enabled: true
   fps: 5
+
+# Cut noise from small or low-confidence blobs. Draw masks and zones in the UI.
+motion:
+  improve_contrast: true
 
 objects:
   track:
     - person
     - cat
     - dog
+  filters:
+    person:
+      min_score: 0.65
+      threshold: 0.75
+    cat:
+      min_score: 0.6
+      threshold: 0.7
+    dog:
+      min_score: 0.6
+      threshold: 0.7
 
 cameras:
   camera_1:
     enabled: true
     ffmpeg:
       inputs:
-        - path: "{FRIGATE_CAMERA_1_SUB_URL}"
-          input_args: preset-rtsp-generic
+        - path: rtsp://127.0.0.1:8554/camera_1_sub
+          input_args: preset-rtsp-restream
           roles:
             - detect
-        - path: "{FRIGATE_CAMERA_1_URL}"
-          input_args: preset-rtsp-generic
+        - path: rtsp://127.0.0.1:8554/camera_1
+          input_args: preset-rtsp-restream
           roles:
             - record
     detect:
@@ -57,12 +89,12 @@ cameras:
     enabled: true
     ffmpeg:
       inputs:
-        - path: "{FRIGATE_CAMERA_2_SUB_URL}"
-          input_args: preset-rtsp-generic
+        - path: rtsp://127.0.0.1:8554/camera_2_sub
+          input_args: preset-rtsp-restream
           roles:
             - detect
-        - path: "{FRIGATE_CAMERA_2_URL}"
-          input_args: preset-rtsp-generic
+        - path: rtsp://127.0.0.1:8554/camera_2
+          input_args: preset-rtsp-restream
           roles:
             - record
     detect:

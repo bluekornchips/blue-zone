@@ -59,10 +59,10 @@ FRIGATE_CAMERA_2_SUB_URL=rtsp://viewer:CHANGEME@cam2.example.test/stream_sub
 ```
 
 Tracked `config.yaml` uses those env vars as-is. No path rewriting.
-It copies each full quality stream directly into one day of recordings.
-go2rtc remuxes the same streams for high quality live view without
-transcoding. CPU detection tracks people, cats, and dogs at 5 FPS. Frigate
-decodes only the small substreams for detection.
+go2rtc pulls each stream once over TCP ffmpeg, then Frigate restreams from
+go2rtc for detect, record, and live view. Recordings keep motion segments
+for three days without audio. OpenVINO on CPU tracks people, cats, and dogs
+at 5 FPS on the small substreams only, with contrast motion and score filters.
 
 ```bash
 make deploy VMID=100 SERVICE=frigate
@@ -84,9 +84,10 @@ Tracked config keeps `auth.reset_admin_password: false` so later starts keep
 your password. Set it true only to recover a lost password, reinstall, recreate
 the container, read the new password from the log, then set it false again.
 
-The CPU detector is practical with KVM and low resolution substreams, but it
-still adds load. Camera-specific motion masks and zones can reduce false
-detections and unnecessary inference.
+OpenVINO on CPU is practical with KVM and low resolution substreams, and it
+is usually faster than the TFLite CPU detector. After live view works, draw
+camera-specific motion masks and zones in the Frigate UI for trees, roads,
+and sky so false detections and unnecessary inference drop further.
 
 ## Tailscale Serve for Frigate
 
