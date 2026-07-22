@@ -111,9 +111,11 @@ Durable state lives only on a host bind mount under
 
 Preflight validates profile, bridge, ostemplate, rootfs size, static network,
 state path prefix, and required host devices. LM Studio requires an active host
-NVIDIA driver and discovered `/dev/nvidia*` nodes. Tailscale requires
-`/dev/net/tun` and a real `TS_AUTHKEY`. Provision refuses unmanaged CTs and
-configuration drift. `--force` destroys only the managed CT root and never
+NVIDIA driver and discovered `/dev/nvidia*` nodes. The API binds `0.0.0.0:1234`
+so allowlisted LAN clients can reach the CT; operators must firewall that port
+because headless llmster has no server-side API auth yet. Tailscale
+requires `/dev/net/tun` and a real `TS_AUTHKEY`. Provision refuses unmanaged CTs
+and configuration drift. `--force` destroys only the managed CT root and never
 deletes the bind path. Destroy refuses privileged CTs.
 
 When a managed CT already exists and matches desired config, provision starts

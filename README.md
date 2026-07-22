@@ -341,19 +341,53 @@ creates an unprivileged CT, binds host state from
 `/var/lib/blue-zone/guests/<vmid>/lmstudio` to `/root/.lmstudio`, passes only
 discovered `/dev/nvidia*` nodes, installs matching NVIDIA userspace inside the
 CT, then installs headless LM Studio llmster under systemd with the llama.cpp
-runtime. The API binds only to `127.0.0.1:1234` inside the CT and has no direct
-LAN exposure.
+runtime. The API listens on `0.0.0.0:1234` inside the CT so the guest LAN IP
+is reachable.
 
 ```bash
 vmid=102
 ./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
 ./scripts/bin/blue-zone.sh guest "${vmid}"
-ssh -L 1234:127.0.0.1:1234 lmstudio-node
 ```
 
-Keep that SSH session open, then use `http://127.0.0.1:1234` on the client.
-Model blobs stay on the host bind mount and are omitted from default backups.
-`--force` rebuilds the disposable root and leaves model state in place.
+Allowlisted clients reach the CT over the LAN only. Do not publish Funnel or
+any public HTTPS front. Gate TCP `1234` on the firewall so only approved LAN
+hosts can dial the CT IP. Headless llmster has no server-side API auth from
+the CLI yet; the firewall allowlist is the real gate.
+
+```bash
+# On the CT: download and load a tool-capable model that fits GPU VRAM
+ssh lmstudio-node
+export PATH="/root/.lmstudio/bin:$PATH"
+lms get --gguf 'qwen/qwen2.5-coder-14b'
+lms load
+lms ps
+logout
+
+# From an allowlisted LAN client
+ct_ip=203.0.113.52
+curl -fsS "http://${ct_ip}:1234/v1/models"
+```
+
+Hermes Agent is the primary coding client. It runs on the laptop or desktop so
+tools edit local workspaces. Point it at the CT over LAN:
+
+```bash
+hermes model
+# provider: lmstudio
+# base_url: http://203.0.113.52:1234/v1
+# model: id from /v1/models
+```
+
+Other OpenAI-compatible agents such as Cline, Continue, Aider, or OpenCode
+work the same way. Cursor native Plan, Ask, and Agent stay on Cursor cloud
+models and are not this endpoint.
+
+Pick a GGUF that fits host GPU memory. Large Moonshot Kimi K2-class GGUFs do
+not fit a 16 GiB consumer GPU. Model blobs stay on the host bind mount and are
+omitted from default backups. `--force` rebuilds the disposable root and leaves
+model state in place. Use `--force` after the API bind change so the systemd
+unit rewrites on an existing CT.
 
 ### OPNsense rebuildable router
 
@@ -395,7 +429,7 @@ creating or removing it. `compose logs` needs a service name. Provisioned VMs
 start with the Proxmox host, Docker starts with the guest, and services use
 Compose restart policies.
 
-Make targets route to the CLI:
+Make targets route to the CLI for Docker Compose on Debian service guests:
 
 ```bash
 make deploy VMID=100 SERVICE=frigate
@@ -406,6 +440,26 @@ make start VMID=100
 make restart VMID=100 SERVICE=frigate
 make destroy VMID=100
 ```
+
+`make start`, `make stop`, and `make restart` only act on Compose containers
+inside the guest. They do not start or stop the Proxmox VM or LXC. Tailscale
+and LM Studio guests have no Compose services, so those Make targets do not
+apply to them.
+
+To stop, start, or reboot a managed LXC on the Proxmox node, use `pct` over
+SSH to `pve_host` from `guest.json`. Example for the LM Studio sample VMID:
+
+```bash
+pve_host="$(jq -r '.pve_host' "${HOME}/.blue-zone/guests/102/guest.json")"
+vmid=102
+ssh "${pve_host}" pct stop "${vmid}"
+ssh "${pve_host}" pct start "${vmid}"
+ssh "${pve_host}" pct reboot "${vmid}"
+```
+
+Managed guests also use `onboot=1`, so they start with the Proxmox host.
+Use `./scripts/bin/blue-zone.sh guest <vmid> --destroy` or `--force` when you
+need a guarded destroy or full rebuild, not day-to-day power control.
 
 ## Verification
 

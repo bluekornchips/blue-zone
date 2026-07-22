@@ -99,17 +99,19 @@ EOF
 	_assert_no_fake_call "sh <"
 }
 
-@test "install_lmstudio_guest:: writes loopback-only enabled service" {
+@test "install_lmstudio_guest:: writes network bind enabled service" {
 	LMSTUDIO_HOME="${BATS_TEST_TMPDIR}/root/.lmstudio"
 	LMSTUDIO_SYSTEMD_DIR="${BATS_TEST_TMPDIR}/systemd"
 	LMSTUDIO_PORT=1234
-	export LMSTUDIO_HOME LMSTUDIO_SYSTEMD_DIR LMSTUDIO_PORT
+	LMSTUDIO_BIND=0.0.0.0
+	export LMSTUDIO_HOME LMSTUDIO_SYSTEMD_DIR LMSTUDIO_PORT LMSTUDIO_BIND
 
 	run install_lmstudio_guest
 	[[ "${status}" -eq 0 ]]
 	[[ -e "${LMSTUDIO_EXEC_MARKER}" ]]
-	grep -Fq -- "server start --bind 127.0.0.1 --port 1234" \
+	grep -Fq -- "server start --bind 0.0.0.0 --port 1234" \
 		"${LMSTUDIO_SYSTEMD_DIR}/lmstudio.service"
+	! grep -Fq -- "EnvironmentFile=" "${LMSTUDIO_SYSTEMD_DIR}/lmstudio.service"
 	_assert_fake_call "systemctl <enable> <--now> <lmstudio.service>"
 	! compgen -G "${TMPDIR}/lmstudio-install.*" >/dev/null
 }

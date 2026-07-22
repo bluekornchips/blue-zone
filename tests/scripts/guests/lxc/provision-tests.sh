@@ -303,7 +303,7 @@ EOF
 	[[ "${output}" == *"missing mandatory /dev/nvidiactl"* ]]
 }
 
-@test "provision.sh:: creates lmstudio CT with every NVIDIA device and loopback API" {
+@test "provision.sh:: creates lmstudio CT with every NVIDIA device and network API" {
 	LXC_PROFILE="lmstudio"
 	LXC_STATE_PATH="${STATE_ROOT}/102/lmstudio"
 	MEMORY_MB=16384

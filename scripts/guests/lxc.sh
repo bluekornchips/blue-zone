@@ -56,8 +56,11 @@ guest_lxc_dry_run_notes() {
 }
 
 # Append LXC-only KEY=VAL entries to GUEST_PROVISION_ENV.
+# Profile secrets come from <profile>_provision_env in the profile module.
 guest_lxc_provision_env() {
 	local pubkey_b64
+	local profile_lib
+	local fn
 
 	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
 	GUEST_PROVISION_ENV+=(
@@ -67,9 +70,20 @@ guest_lxc_provision_env() {
 		"LXC_OSTEMPLATE=${LXC_OSTEMPLATE:-}"
 		"LXC_STATE_PATH=${LXC_STATE_PATH:-}"
 		"LXC_ROOTFS_GB=${LXC_ROOTFS_GB:-}"
-		"TS_AUTHKEY=${TS_AUTHKEY:-}"
-		"TS_EXTRA_ARGS=${TS_EXTRA_ARGS:-}"
 	)
+	profile_lib="${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
+	if [[ ! -f "${profile_lib}" ]]; then
+		echo "guest_lxc_provision_env:: missing ${profile_lib}" >&2
+		return 1
+	fi
+	# shellcheck disable=SC1090
+	source "${profile_lib}" || return 1
+	fn="${LXC_PROFILE}_provision_env"
+	if ! declare -F "${fn}" >/dev/null 2>&1; then
+		echo "guest_lxc_provision_env:: missing ${fn}" >&2
+		return 1
+	fi
+	"${fn}" || return 1
 
 	return 0
 }

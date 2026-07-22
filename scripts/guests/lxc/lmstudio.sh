@@ -19,6 +19,11 @@ lmstudio_prepare_state() {
 	return 0
 }
 
+# Append lmstudio-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
+lmstudio_provision_env() {
+	return 0
+}
+
 # Discover host NVIDIA device nodes and verify nvidia-smi.
 #
 # Side Effects:
@@ -152,38 +157,89 @@ install_nvidia_userspace_guest() {
 	return 0
 }
 
-# Install llmster, update the llama.cpp runtime, and start the loopback API.
-install_lmstudio_guest() {
-	export DEBIAN_FRONTEND=noninteractive
-	local lmstudio_home="${LMSTUDIO_HOME:-/root/.lmstudio}"
-	local systemd_dir="${LMSTUDIO_SYSTEMD_DIR:-/etc/systemd/system}"
-	HOME="${lmstudio_home%/.lmstudio}"
-	export HOME
-	apt-get update -qq || return 1
-	apt-get install -y -qq curl ca-certificates coreutils || return 1
+# Validate port, bind address, and install checksum for llmster install.
+#
+# Inputs:
+# - $1: bind address
+#
+# Reads environment:
+# - LMSTUDIO_PORT
+# - LMSTUDIO_INSTALL_SHA256
+#
+# Returns:
+# - 0 when inputs are valid
+# - 1 otherwise
+validate_lmstudio_install_inputs() {
+	local bind_addr="$1"
+
 	if [[ ! "${LMSTUDIO_PORT:-}" =~ ^[0-9]+$ ]] ||
 		[[ "${LMSTUDIO_PORT}" -lt 1 || "${LMSTUDIO_PORT}" -gt 65535 ]]; then
-		echo "install_lmstudio_guest:: invalid LMSTUDIO_PORT" >&2
+		echo "validate_lmstudio_install_inputs:: invalid LMSTUDIO_PORT" >&2
+		return 1
+	fi
+	if [[ ! "${bind_addr}" =~ ^[0-9.]+$ ]]; then
+		echo "validate_lmstudio_install_inputs:: invalid LMSTUDIO_BIND" >&2
 		return 1
 	fi
 	if [[ ! "${LMSTUDIO_INSTALL_SHA256:-}" =~ ^[a-f0-9]{64}$ ]]; then
-		echo "install_lmstudio_guest:: invalid LMSTUDIO_INSTALL_SHA256" >&2
+		echo "validate_lmstudio_install_inputs:: invalid LMSTUDIO_INSTALL_SHA256" >&2
 		return 1
 	fi
+
+	return 0
+}
+
+# Download, checksum-verify, and install llmster; update the llama.cpp runtime.
+#
+# Inputs:
+# - $1: LM Studio home directory, usually /root/.lmstudio
+#
+# Outputs:
+# - Prints the absolute path of the lms binary to stdout
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
+fetch_and_install_lmstudio() {
+	local lmstudio_home="$1"
 	local temp_dir
 	temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lmstudio-install.XXXXXX")" || return 1
 	trap 'rm -rf "${temp_dir}"; trap - RETURN' RETURN
 	local install_script="${temp_dir}/install.sh"
 	curl -fsSL -o "${install_script}" https://lmstudio.ai/install.sh || return 1
 	printf '%s  %s\n' "${LMSTUDIO_INSTALL_SHA256}" "${install_script}" |
-		sha256sum -c - || return 1
+		sha256sum -c - >/dev/null || return 1
 	bash "${install_script}" || return 1
 	local lms_bin="${lmstudio_home}/bin/lms"
 	if [[ ! -x "${lms_bin}" ]]; then
-		echo "install_lmstudio_guest:: missing ${lms_bin}" >&2
+		echo "fetch_and_install_lmstudio:: missing ${lms_bin}" >&2
 		return 1
 	fi
 	"${lms_bin}" runtime update llama.cpp || return 1
+	printf '%s\n' "${lms_bin}"
+
+	return 0
+}
+
+# Write the lmstudio.service unit for the LAN-reachable API.
+#
+# Inputs:
+# - $1: absolute path to the lms binary
+# - $2: systemd unit directory
+# - $3: bind address
+#
+# Reads environment:
+# - HOME
+# - LMSTUDIO_PORT
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
+write_lmstudio_systemd_unit() {
+	local lms_bin="$1"
+	local systemd_dir="$2"
+	local bind_addr="$3"
+
 	mkdir -p "${systemd_dir}" || return 1
 	cat >"${systemd_dir}/lmstudio.service" <<EOF
 [Unit]
@@ -196,12 +252,31 @@ RemainAfterExit=yes
 User=root
 Environment="HOME=${HOME}"
 ExecStartPre=${lms_bin} daemon up
-ExecStart=${lms_bin} server start --bind 127.0.0.1 --port ${LMSTUDIO_PORT}
+ExecStart=${lms_bin} server start --bind ${bind_addr} --port ${LMSTUDIO_PORT}
 ExecStop=${lms_bin} daemon down
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+	return 0
+}
+
+# Install llmster, update the llama.cpp runtime, and start the LAN-reachable API.
+install_lmstudio_guest() {
+	export DEBIAN_FRONTEND=noninteractive
+	local lmstudio_home="${LMSTUDIO_HOME:-/root/.lmstudio}"
+	local systemd_dir="${LMSTUDIO_SYSTEMD_DIR:-/etc/systemd/system}"
+	local bind_addr="${LMSTUDIO_BIND:-0.0.0.0}"
+	HOME="${lmstudio_home%/.lmstudio}"
+	export HOME
+	apt-get update -qq || return 1
+	apt-get install -y -qq curl ca-certificates coreutils || return 1
+	validate_lmstudio_install_inputs "${bind_addr}" || return 1
+	mkdir -p "${lmstudio_home}" || return 1
+	local lms_bin
+	lms_bin="$(fetch_and_install_lmstudio "${lmstudio_home}")" || return 1
+	write_lmstudio_systemd_unit "${lms_bin}" "${systemd_dir}" "${bind_addr}" || return 1
 	systemctl daemon-reload || return 1
 	systemctl enable --now lmstudio.service || return 1
 
@@ -259,7 +334,7 @@ verify_lmstudio() {
 	fi
 	if ! pct exec "${VMID}" -- curl -fsS \
 		"http://127.0.0.1:${DEFAULT_LMSTUDIO_PORT}/v1/models" >/dev/null; then
-		echo "verify_lmstudio:: loopback API health check failed" >&2
+		echo "verify_lmstudio:: API health check failed" >&2
 		return 1
 	fi
 	echo "verify_lmstudio:: NVIDIA and LM Studio API healthy"
@@ -276,14 +351,19 @@ lmstudio_health() {
 	return 0
 }
 
-# Install NVIDIA userspace, llmster, and the loopback API service.
+# Install NVIDIA userspace, llmster, and the network-reachable API service.
 lmstudio_bootstrap() {
 	install_nvidia_userspace || return 1
 
 	pct exec "${VMID}" -- env \
 		LMSTUDIO_PORT="${DEFAULT_LMSTUDIO_PORT}" \
+		LMSTUDIO_BIND="${DEFAULT_LMSTUDIO_BIND}" \
 		LMSTUDIO_INSTALL_SHA256="${DEFAULT_LMSTUDIO_INSTALL_SHA256}" \
-		bash -c "$(declare -f install_lmstudio_guest); install_lmstudio_guest" ||
+		bash -c "$(declare -f \
+			validate_lmstudio_install_inputs \
+			fetch_and_install_lmstudio \
+			write_lmstudio_systemd_unit \
+			install_lmstudio_guest); install_lmstudio_guest" ||
 		return 1
 	verify_lmstudio || return 1
 

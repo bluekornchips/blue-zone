@@ -24,6 +24,16 @@ tailscale_prepare_state() {
 	return 0
 }
 
+# Append tailscale-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
+tailscale_provision_env() {
+	GUEST_PROVISION_ENV+=(
+		"TS_AUTHKEY=${TS_AUTHKEY:-}"
+		"TS_EXTRA_ARGS=${TS_EXTRA_ARGS:-}"
+	)
+
+	return 0
+}
+
 tailscale_preflight() {
 	if [[ ! -e "${HOST_DEV_ROOT:-}/dev/net/tun" ]]; then
 		echo "tailscale_preflight:: /dev/net/tun is missing on the host" >&2
