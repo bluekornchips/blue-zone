@@ -24,16 +24,23 @@ chmod 600 "${home}/guests/${vmid}/tailscale/secrets.env"
 Example `TS_EXTRA_ARGS`:
 
 ```bash
-TS_EXTRA_ARGS="--advertise-exit-node --advertise-routes=203.0.113.0/24"
+TS_EXTRA_ARGS="--advertise-exit-node --advertise-routes=203.0.113.0/24 --advertise-tags=tag:exit"
 ```
 
-Replace `203.0.113.0/24` with the real LAN CIDR. Approve the exit node and
-subnet routes in the Tailscale admin console. Set grants or ACLs so only
-intended clients can use them. On Linux clients that should use the remote
-LAN, enable route acceptance. The separate client option
-`exit-node-allow-lan-access` keeps that client's own LAN reachable while using
-the exit node. The advertised route exposes the remote LAN; the client option
-preserves the client's local LAN.
+Replace `203.0.113.0/24` with the real LAN CIDR. Approve the exit node,
+subnet routes, and the `tag:exit` grant in the Tailscale admin console.
+
+Paste
+[acl.example.json](../../examples/guests/tailscale/tailscale/acl.example.json)
+into the tailnet Access Controls editor, swap placeholder identities for real
+tailnet logins, run the policy tester, then save. This repo does not manage
+ACLs. Tag app hosts with `tag:app`; the exit-node example already advertises
+`tag:exit`.
+
+On clients that should use the remote LAN, enable route acceptance. The client
+option `exit-node-allow-lan-access` keeps that client's own LAN reachable while
+using the exit node. The advertised route exposes the remote LAN; the client
+option preserves the client's local LAN.
 
 Provision installs the native Tailscale package, enables forwarding inside the
 CT network namespace, passes only `/dev/net/tun`, and runs `tailscale up` with

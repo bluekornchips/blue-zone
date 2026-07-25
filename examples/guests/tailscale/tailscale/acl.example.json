@@ -1,0 +1,56 @@
+{
+  "groups": {
+    "group:admins": ["admin@example.com"],
+    "group:members": ["member@example.com"]
+  },
+  "tagOwners": {
+    "tag:app": ["group:admins"],
+    "tag:exit": ["group:admins"]
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["group:admins", "group:members"],
+      "dst": ["tag:app:80", "tag:app:443"]
+    }
+  ],
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["group:admins"],
+      "dst": ["tag:app"],
+      "users": ["autogroup:nonroot"]
+    }
+  ],
+  "grants": [
+    {
+      "src": ["group:admins", "group:members"],
+      "dst": ["autogroup:internet"],
+      "via": ["tag:exit"],
+      "ip": ["*"]
+    }
+  ],
+  "tests": [
+    {
+      "src": "group:admins",
+      "accept": ["tag:app:80", "tag:app:443"]
+    },
+    {
+      "src": "group:members",
+      "accept": ["tag:app:80", "tag:app:443"],
+      "deny": ["tag:app:22"]
+    }
+  ],
+  "sshTests": [
+    {
+      "src": "group:admins",
+      "dst": ["tag:app"],
+      "accept": ["autogroup:nonroot"]
+    },
+    {
+      "src": "group:members",
+      "dst": ["tag:app"],
+      "deny": ["autogroup:nonroot"]
+    }
+  ]
+}
