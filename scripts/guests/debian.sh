@@ -63,8 +63,7 @@ guest_debian_remote_args() {
 
 guest_debian_post_provision() {
 	echo "run_guest:: provision finished for SSH alias ${GUEST_NAME}"
-	reset_guest_known_hosts "${GUEST_NAME}" || return 1
-	wait_guest_ssh "${GUEST_NAME}" || return 1
+	guest_wait_ssh_ready "${GUEST_NAME}" || return 1
 	wait_cloud_init "${GUEST_NAME}" || return 1
 	echo "run_guest:: managed guest is ready as SSH alias ${GUEST_NAME}"
 

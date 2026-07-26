@@ -129,8 +129,7 @@ guest_lxc_remote_args() {
 
 guest_lxc_post_provision() {
 	echo "run_guest:: provision finished for LXC SSH alias ${GUEST_NAME}"
-	reset_guest_known_hosts "${GUEST_NAME}" || return 1
-	wait_guest_ssh "${GUEST_NAME}" || return 1
+	guest_wait_ssh_ready "${GUEST_NAME}" || return 1
 	echo "run_guest:: managed LXC guest is ready as SSH alias ${GUEST_NAME}"
 
 	return 0

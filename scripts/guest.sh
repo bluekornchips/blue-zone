@@ -146,6 +146,43 @@ wait_cloud_init() {
 	return 0
 }
 
+# Print the SSH command that uses the managed guest key.
+# An OpenSSH Host block with a different IdentityFile will fail even though
+# provision succeeded, so state the key this run authorized.
+#
+# Reads environment:
+# - GUEST_USER, GUEST_NAME
+#
+# Returns:
+# - 0 when the hint prints
+# - 1 when the managed key path cannot be resolved
+guest_ssh_hint() {
+	local key_path
+
+	key_path="$(ssh_key_path)" || return 1
+	echo "run_guest:: connect with ssh -i ${key_path} ${GUEST_USER}@${GUEST_NAME}"
+
+	return 0
+}
+
+# Reset stale known_hosts, wait for SSH, then print the managed-key connect hint.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the guest
+#
+# Returns:
+# - 0 once SSH answers and the hint prints
+# - 1 when any step fails
+guest_wait_ssh_ready() {
+	local host="$1"
+
+	reset_guest_known_hosts "${host}" || return 1
+	wait_guest_ssh "${host}" || return 1
+	guest_ssh_hint || return 1
+
+	return 0
+}
+
 # Provision one managed guest on PVE_HOST.
 #
 # Side Effects:
@@ -228,14 +265,14 @@ destroy_guest() {
 	esac
 
 	if [[ "${ignore_name}" == "true" ]]; then
-		scope="marker and non-template status, ignore name,"
+		scope="marker and non-template status; ignore name"
 	fi
 	if dry_run_note "destroy_guest" \
-		"would verify ${scope} before destroying configured VMID ${GUEST_VMID}"; then
+		"would verify ${scope}; then destroy configured VMID ${GUEST_VMID}"; then
 		return 0
 	fi
 
-	echo "destroy_guest:: verify (${scope}) and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
+	echo "destroy_guest:: verify ${scope}; destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
 	if ! pve_run_remote_files \
 		--env "BACKEND=${backend}" \
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
