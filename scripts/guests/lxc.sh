@@ -44,6 +44,21 @@ guest_lxc_parse_config() {
 	validate_lxc_state_path "${GUEST_CONFIG_VMID}" "${GUEST_CONFIG_LXC_STATE_PATH}" || return 1
 	GUEST_CONFIG_TEMPLATE=0
 
+	GUEST_CONFIG_SERVICES="$(jq -er '
+		(.services // [])
+		| if type != "array" then error("services must be an array") else . end
+		| map(select(type == "string"))
+		| join(",")
+	' "${config}")" || return 1
+	GUEST_CONFIG_LAN_CIDR=""
+
+	if [[ "${GUEST_CONFIG_LXC_PROFILE}" == "tailscale" && -n "${GUEST_CONFIG_SERVICES}" ]]; then
+		validate_tailscale_services "${GUEST_CONFIG_SERVICES}" || return 1
+		if csv_contains "${GUEST_CONFIG_SERVICES}" "exit"; then
+			GUEST_CONFIG_LAN_CIDR="$(ipv4_network_cidr "${GUEST_CONFIG_STATIC_IP}")" || return 1
+		fi
+	fi
+
 	return 0
 }
 
@@ -117,6 +132,47 @@ guest_lxc_post_provision() {
 	reset_guest_known_hosts "${GUEST_NAME}" || return 1
 	wait_guest_ssh "${GUEST_NAME}" || return 1
 	echo "run_guest:: managed LXC guest is ready as SSH alias ${GUEST_NAME}"
+
+	return 0
+}
+
+# Change the power state of a managed CT through pct on PVE_HOST.
+#
+# Inputs:
+# - $1: start, stop, or restart
+#
+# Reads environment:
+# - GUEST_VMID, PVE_HOST
+#
+# Returns:
+# - 0 on success or dry-run
+# - 1 on an unsupported action or remote failure
+guest_lxc_power() {
+	local action="$1"
+	local verb
+
+	case "${action}" in
+	start)
+		verb="start"
+		;;
+	stop)
+		verb="stop"
+		;;
+	restart)
+		verb="reboot"
+		;;
+	*)
+		echo "guest_lxc_power:: unsupported action '${action}'" >&2
+		return 1
+		;;
+	esac
+
+	if dry_run_note "guest_lxc_power" \
+		"would run pct ${verb} for configured VMID ${GUEST_VMID}"; then
+		return 0
+	fi
+	echo "guest_lxc_power:: pct ${verb} for configured VMID ${GUEST_VMID} on ${PVE_HOST}"
+	pve_ssh "pct ${verb} ${GUEST_VMID}" || return 1
 
 	return 0
 }

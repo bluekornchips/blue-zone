@@ -108,6 +108,40 @@ EOF
 	[[ "${output}" != *"cloud-init"* ]]
 }
 
+@test "guest_lxc_power:: maps actions to pct verbs over PVE SSH" {
+	pve_ssh() {
+		printf '%s\n' "$1" >>"${BATS_TEST_TMPDIR}/pve-cmds"
+
+		return 0
+	}
+
+	guest_lxc_power start
+	guest_lxc_power stop
+	guest_lxc_power restart
+	[[ "$(cat "${BATS_TEST_TMPDIR}/pve-cmds")" == "$(printf 'pct start 100\npct stop 100\npct reboot 100')" ]]
+}
+
+@test "guest_lxc_power:: rejects an unsupported action" {
+	run guest_lxc_power resume
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unsupported action 'resume'"* ]]
+}
+
+@test "guest_lxc_power:: dry-run leaves the node alone" {
+	DRY_RUN="true"
+	export DRY_RUN
+	pve_ssh() {
+		: >"${BATS_TEST_TMPDIR}/pve-cmds"
+
+		return 0
+	}
+
+	run guest_lxc_power stop
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"dry-run; would run pct stop"* ]]
+	[[ ! -f "${BATS_TEST_TMPDIR}/pve-cmds" ]]
+}
+
 @test "wait_cloud_init:: succeeds once cloud-init reports done" {
 	_install_ssh
 
@@ -148,13 +182,13 @@ EOF
 }
 
 @test "blue-zone guest:: destroy accepts only the configured VMID" {
-	_run_guest --destroy 202 --dry-run
+	_run_guest destroy 202 --dry-run
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unknown argument"* ]]
 }
 
 @test "blue-zone guest:: destroy dry-run shows safety checks" {
-	_run_guest --destroy --dry-run
+	_run_guest destroy --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"verify marker, name, and non-template"* ]]
 }
@@ -164,6 +198,37 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"destroy_guest:: dry-run"* ]]
 	[[ "${output}" == *"run_guest:: dry-run"* ]]
+}
+
+@test "blue-zone guest:: start rejects a type without a power hook" {
+	_run_guest start
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unsupported type 'debian' for power"* ]]
+}
+
+@test "blue-zone guest:: start cannot combine with --force" {
+	_run_guest start --force
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"cannot combine 'start' and '--force'"* ]]
+}
+
+@test "blue-zone guest:: start dry-run reports the pct verb for LXC" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale"
+}
+EOF
+
+	_run_guest start --dry-run
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"would run pct start for configured VMID 100"* ]]
 }
 
 @test "guest_opnsense_force_preflight:: requires an encrypted config backup" {

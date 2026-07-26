@@ -11,5 +11,6 @@
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
   "gateway": "203.0.113.1",
-  "state_path": "/var/lib/blue-zone/guests/101/tailscale"
+  "state_path": "/var/lib/blue-zone/guests/101/tailscale",
+  "services": ["exit", "frigate"]
 }

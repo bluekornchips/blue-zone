@@ -174,7 +174,7 @@ EOF
 	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
 	# shellcheck disable=SC2031
-	printf 'TS_AUTHKEY=tskey-test\nTS_EXTRA_ARGS=--advertise-exit-node\n' \
+	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	load_guest_config 100
@@ -182,10 +182,59 @@ EOF
 	[[ "${MEMORY_MB}" == "512" ]]
 	[[ "${LXC_ROOTFS_GB}" == "4" ]]
 	[[ "${TS_AUTHKEY}" == "tskey-test" ]]
-	[[ "${TS_EXTRA_ARGS}" == "--advertise-exit-node" ]]
+	[[ "${SERVICES}" == "" ]]
 	[[ "${GUEST_USER}" == "root" ]]
 }
 
+@test "load_guest_config:: loads services exit and frigate from ip" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": ["exit", "frigate"]
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	load_guest_config 100
+	[[ "${SERVICES}" == "exit,frigate" ]]
+	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
+}
+
+@test "load_guest_config:: rejects unknown services entry" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": ["serve"]
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	run load_guest_config 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unsupported service"* ]]
+}
 @test "load_guest_config:: requires two nics for opnsense" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {

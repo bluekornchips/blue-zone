@@ -8,7 +8,7 @@ usage() {
 Usage: $(basename "$0") <command> [args]
 
 Commands:
-  guest <vmid> [--destroy|--force] [-r|--dry-run]
+  guest <vmid> [start|stop|restart|destroy|--force] [-r|--dry-run]
 	install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
   backup <vmid> [-r|--dry-run] [PATH...]
   compose <vmid> create|destroy|start|stop|restart [service]
@@ -77,8 +77,7 @@ bootstrap_command() {
 _guest() {
 	bootstrap_command "guest.sh" jq ssh ssh-keygen tee mktemp || return 1
 	DRY_RUN="false"
-	local destroy="false"
-	local force="false"
+	local mode=""
 	local vmid=""
 
 	while [[ $# -gt 0 ]]; do
@@ -90,11 +89,19 @@ _guest() {
 		-r | --dry-run)
 			DRY_RUN="true"
 			;;
-		--destroy)
-			destroy="true"
+		destroy | start | stop | restart)
+			if [[ -n "${mode}" ]]; then
+				echo "_guest:: cannot combine '${mode}' and '${1}'" >&2
+				return 1
+			fi
+			mode="${1}"
 			;;
 		--force)
-			force="true"
+			if [[ -n "${mode}" ]]; then
+				echo "_guest:: cannot combine '${mode}' and '${1}'" >&2
+				return 1
+			fi
+			mode="--force"
 			;;
 		-*)
 			echo "_guest:: unknown option '${1}'" >&2
@@ -112,24 +119,26 @@ _guest() {
 		shift
 	done
 
-	if [[ "${destroy}" == "true" && "${force}" == "true" ]]; then
-		echo "_guest:: cannot combine --destroy and --force" >&2
-		return 1
-	fi
 	require_guest_and_load "_guest" "${vmid}" || return 1
 
-	if [[ "${destroy}" == "true" ]]; then
+	case "${mode}" in
+	destroy)
 		destroy_guest
 		return $?
-	fi
-	if [[ "${force}" == "true" ]]; then
+		;;
+	start | stop | restart)
+		guest_type_call power "${mode}"
+		return $?
+		;;
+	--force)
 		guest_force_preflight || return 1
 		echo "_guest:: --force; destroy configured VMID ${GUEST_VMID} first"
 		if ! destroy_guest; then
 			echo "_guest:: --force; destroy failed, refusing to provision" >&2
 			return 1
 		fi
-	fi
+		;;
+	esac
 	run_guest
 
 	return $?

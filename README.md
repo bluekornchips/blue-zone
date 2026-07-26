@@ -174,10 +174,18 @@ Run changes:
 ./scripts/bin/blue-zone.sh backup 100
 ```
 
+Power an LXC guest on or off without rebuilding it:
+
+```bash
+./scripts/bin/blue-zone.sh guest 101 start
+./scripts/bin/blue-zone.sh guest 101 stop
+./scripts/bin/blue-zone.sh guest 101 restart
+```
+
 Destroy only the configured guest:
 
 ```bash
-./scripts/bin/blue-zone.sh guest 100 --destroy
+./scripts/bin/blue-zone.sh guest 100 destroy
 ```
 
 Destroy checks the exact configured name, the `blue-zone` tag, and template

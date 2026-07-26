@@ -7,9 +7,24 @@
 
 TS_AUTHKEY="${TS_AUTHKEY:-}"
 TS_EXTRA_ARGS="${TS_EXTRA_ARGS:-}"
+SERVICES="${SERVICES:-}"
+LAN_CIDR="${LAN_CIDR:-}"
+FRIGATE_TARGET="${FRIGATE_TARGET:-}"
 APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-${DEFAULT_APT_KEYRINGS_DIR}}"
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
+
+# Return 0 when the comma-separated services list contains the named service.
+# Stays local to this module because the remote provision bundle ships without
+# scripts/lib/validate.sh, so csv_contains is not available on the node.
+_tailscale_has_service() {
+	local services="$1"
+	local want="$2"
+
+	[[ ",${services}," == *",${want},"* ]]
+
+	return $?
+}
 
 tailscale_set_mount_target() {
 	MOUNT_TARGET="/var/lib/tailscale"
@@ -25,10 +40,35 @@ tailscale_prepare_state() {
 }
 
 # Append tailscale-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
+#
+# Frigate has no configurable target: when the frigate service is enabled,
+# Serve always points at the Proxmox host's resolved address on the default
+# Frigate port.
+#
+# Reads environment:
+# - SERVICES, PVE_HOST, TS_AUTHKEY, TS_EXTRA_ARGS, LAN_CIDR
+#
+# Side Effects:
+# - Appends to GUEST_PROVISION_ENV
+#
+# Returns:
+# - 0 on success
+# - 1 when PVE_HOST cannot be resolved for a frigate target
 tailscale_provision_env() {
+	local frigate_target=""
+
+	if _tailscale_has_service "${SERVICES}" "frigate"; then
+		local frigate_host
+		frigate_host="$(ssh_config_hostname "${PVE_HOST}")" || return 1
+		frigate_target="${frigate_host}:${DEFAULT_FRIGATE_PORT}"
+	fi
+
 	GUEST_PROVISION_ENV+=(
 		"TS_AUTHKEY=${TS_AUTHKEY:-}"
 		"TS_EXTRA_ARGS=${TS_EXTRA_ARGS:-}"
+		"SERVICES=${SERVICES:-}"
+		"LAN_CIDR=${LAN_CIDR:-}"
+		"FRIGATE_TARGET=${frigate_target}"
 	)
 
 	return 0
@@ -41,6 +81,14 @@ tailscale_preflight() {
 	fi
 	if [[ -z "${TS_AUTHKEY}" || "${TS_AUTHKEY}" == "CHANGEME" ]]; then
 		echo "tailscale_preflight:: TS_AUTHKEY is required for the tailscale profile" >&2
+		return 1
+	fi
+	if _tailscale_has_service "${SERVICES}" "exit" && [[ -z "${LAN_CIDR}" ]]; then
+		echo "tailscale_preflight:: LAN_CIDR is required when services includes exit" >&2
+		return 1
+	fi
+	if _tailscale_has_service "${SERVICES}" "frigate" && [[ -z "${FRIGATE_TARGET}" ]]; then
+		echo "tailscale_preflight:: FRIGATE_TARGET is required when services includes frigate" >&2
 		return 1
 	fi
 
@@ -92,7 +140,8 @@ SRC
 net.ipv4.ip_forward=1
 net.ipv6.conf.all.forwarding=1
 EOF
-	sysctl --system >/dev/null || return 1
+	# Load only this drop-in; avoid sysctl --system which reloads every file.
+	sysctl -p /etc/sysctl.d/99-blue-zone-tailscale.conf >/dev/null || return 1
 	systemctl enable --now tailscaled || return 1
 
 	return 0
@@ -108,10 +157,11 @@ install_tailscale_apt() {
 	return $?
 }
 
-# Bring Tailscale up with auth key and optional extra args.
+# Bring Tailscale up with auth key, optional exit-node args, and TS_EXTRA_ARGS.
 #
 # Reads environment:
 # - TS_AUTHKEY
+# - SERVICES, LAN_CIDR
 # - TS_EXTRA_ARGS as a single string that is word-split into a safe argv array
 #   on the remote side via bash -c and quoted expansion of each element
 #
@@ -121,9 +171,14 @@ install_tailscale_apt() {
 bring_up_tailscale() {
 	local quoted_extras=""
 	local arg
+	local extras="${TS_EXTRA_ARGS:-}"
+
+	if _tailscale_has_service "${SERVICES}" "exit"; then
+		extras="--advertise-exit-node --advertise-routes=${LAN_CIDR} --advertise-tags=tag:exit ${extras}"
+	fi
 	# Intentionally word-split operator-supplied args, then requote each with %q.
 	# shellcheck disable=SC2086
-	for arg in ${TS_EXTRA_ARGS}; do
+	for arg in ${extras}; do
 		printf -v quoted_extras '%s %q' "${quoted_extras}" "${arg}"
 	done
 
@@ -137,9 +192,28 @@ tailscale status >/dev/null
 	return $?
 }
 
+# Publish Frigate through Tailscale Serve inside the CT when configured.
+#
+# Reads environment:
+# - SERVICES, FRIGATE_TARGET, VMID
+#
+# Returns:
+# - 0 when frigate is not a service, or Serve is configured
+# - 1 on failure
+configure_frigate_serve() {
+	if ! _tailscale_has_service "${SERVICES}" "frigate"; then
+		return 0
+	fi
+	pct exec "${VMID}" -- tailscale serve reset || return 1
+	pct exec "${VMID}" -- tailscale serve --bg "https+insecure://${FRIGATE_TARGET}" || return 1
+
+	return 0
+}
+
 tailscale_bootstrap() {
 	install_tailscale_apt || return 1
 	bring_up_tailscale || return 1
+	configure_frigate_serve || return 1
 
 	return 0
 }
@@ -152,6 +226,12 @@ tailscale_health() {
 	if ! pct exec "${VMID}" -- tailscale status >/dev/null; then
 		echo "tailscale_health:: existing CT is unhealthy; rebuild it with --force" >&2
 		return 1
+	fi
+	if _tailscale_has_service "${SERVICES}" "frigate"; then
+		if ! pct exec "${VMID}" -- tailscale serve status >/dev/null; then
+			echo "tailscale_health:: Serve is unhealthy; rebuild it with --force" >&2
+			return 1
+		fi
 	fi
 
 	return 0

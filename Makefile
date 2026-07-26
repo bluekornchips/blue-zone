@@ -6,8 +6,24 @@ ARGS ?=
 VMID ?= 100
 SERVICE ?=
 
-TEST := $(shell find tests -type f -name '*-tests.sh' | sort)
-ALL := $(shell find scripts config tests -type f -name '*.sh' | sort)
+GUEST_HOME := $(if $(BLUE_ZONE_HOME),$(BLUE_ZONE_HOME),$(HOME)/.blue-zone)
+GUEST_CONFIG := $(GUEST_HOME)/guests/$(VMID)/config.json
+GUEST_TYPE := $(shell jq -r '.type // empty' $(GUEST_CONFIG) 2>/dev/null)
+SERVICE_ARG := $(if $(strip $(SERVICE)),"$(SERVICE)")
+
+SHELL_TEST_FILES := $(shell find tests -type f -name '*-tests.sh' | sort)
+SHELL_FILES := $(shell find scripts config tests -type f -name '*.sh' | sort)
+
+# $1: action word, always one of create, destroy, start, stop, restart.
+# guest has no "create" verb; bare "guest <vmid>" provisions instead, so
+# drop the word only for that one case.
+define lifecycle
+	@if [ "$(GUEST_TYPE)" = "lxc" ]; then \
+		$(BZ) guest "$(VMID)" $(filter-out create,$(1)); \
+	else \
+		$(BZ) compose "$(VMID)" $(1) $(SERVICE_ARG); \
+	fi
+endef
 
 .DEFAULT_GOAL := check
 
@@ -17,39 +33,42 @@ ALL := $(shell find scripts config tests -type f -name '*.sh' | sort)
 check: format-check lint test
 
 format-check:
-	@$(SHFMT) -d $(ALL)
+	@$(SHFMT) -d $(SHELL_FILES)
 
 lint:
-	@$(SHELLCHECK) $(ALL)
+	@$(SHELLCHECK) $(SHELL_FILES)
 
 test:
-	@$(BATS) --timing --verbose-run $(TEST)
+	@$(BATS) --timing --verbose-run $(SHELL_TEST_FILES)
 
 run:
 	@$(BZ) $(ARGS)
 
 deploy:
-	@if [ -z "$(strip $(SERVICE))" ]; then \
+	@if [ "$(GUEST_TYPE)" = "lxc" ]; then \
+		$(BZ) guest "$(VMID)" --force; \
+	elif [ -z "$(strip $(SERVICE))" ]; then \
 		echo "make deploy:: set SERVICE=<name>" >&2; \
 		exit 1; \
+	else \
+		$(BZ) install "$(VMID)" "--$(SERVICE)" --force; \
+		$(BZ) compose "$(VMID)" create "$(SERVICE)"; \
 	fi
-	@$(BZ) install "$(VMID)" "--$(SERVICE)" --force
-	@$(BZ) compose "$(VMID)" create "$(SERVICE)"
 
 create:
-	@$(BZ) compose "$(VMID)" create $(if $(strip $(SERVICE)),"$(SERVICE)")
+	$(call lifecycle,create)
 
 destroy:
-	@$(BZ) compose "$(VMID)" destroy $(if $(strip $(SERVICE)),"$(SERVICE)")
+	$(call lifecycle,destroy)
 
 start:
-	@$(BZ) compose "$(VMID)" start $(if $(strip $(SERVICE)),"$(SERVICE)")
+	$(call lifecycle,start)
 
 stop:
-	@$(BZ) compose "$(VMID)" stop $(if $(strip $(SERVICE)),"$(SERVICE)")
+	$(call lifecycle,stop)
 
 restart:
-	@$(BZ) compose "$(VMID)" restart $(if $(strip $(SERVICE)),"$(SERVICE)")
+	$(call lifecycle,restart)
 
 logs:
 	@if [ -z "$(strip $(SERVICE))" ]; then \

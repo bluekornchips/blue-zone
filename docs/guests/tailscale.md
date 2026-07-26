@@ -8,8 +8,28 @@ The CT root is disposable. Node identity lives on the host bind mount at
 `/var/lib/blue-zone/guests/<vmid>/tailscale`, mounted to `/var/lib/tailscale`
 inside the CT.
 
-Set `type` to `lxc` and `profile` to `tailscale` in `config.json`, put
-`TS_AUTHKEY` and route args in `guests/<vmid>/tailscale/secrets.env`, then:
+Set `type` to `lxc` and `profile` to `tailscale` in `config.json`. Put
+`TS_AUTHKEY` in `guests/<vmid>/tailscale/secrets.env`. Enable behavior with
+the `services` array:
+
+```json
+"ip": "203.0.113.51/24",
+"services": ["exit", "frigate"]
+```
+
+- `exit` advertises exit-node and the LAN network derived from `ip`, tagged
+  `tag:exit`. Example: `203.0.113.51/24` advertises `203.0.113.0/24`.
+- `frigate` runs Tailscale Serve inside the CT to
+  `https+insecure://` plus the Proxmox host's resolved address on port
+  `8971`. No target field to set; the host address comes from `pve_host`.
+  This is container side serve. Host side Serve for Frigate remains documented in
+  [debian.md](debian.md).
+
+Either service can stand alone. Both can be set together. Optional
+`TS_EXTRA_ARGS` in secrets.env is only for flags not covered by those
+services.
+
+Then:
 
 ```bash
 vmid=101
@@ -21,21 +41,21 @@ chmod 600 "${home}/guests/${vmid}/tailscale/secrets.env"
 ./scripts/bin/blue-zone.sh guest "${vmid}"
 ```
 
-Example `TS_EXTRA_ARGS`:
+Replace documentation addresses with real LAN values. Approve the exit node,
+subnet routes, and the `tag:exit` grant in the Tailscale admin console.
+
+On a host that already runs Tailscale:
 
 ```bash
-TS_EXTRA_ARGS="--advertise-exit-node --advertise-routes=203.0.113.0/24 --advertise-tags=tag:exit"
+ssh blue-home 'LAN_CIDR=203.0.113.0/24 bash -s' \
+  < scripts/remote/tailscale-exit-node.sh
 ```
-
-Replace `203.0.113.0/24` with the real LAN CIDR. Approve the exit node,
-subnet routes, and the `tag:exit` grant in the Tailscale admin console.
 
 Paste
 [acl.example.json](../../examples/guests/tailscale/tailscale/acl.example.json)
 into the tailnet Access Controls editor, swap placeholder identities for real
 tailnet logins, run the policy tester, then save. This repo does not manage
-ACLs. Tag app hosts with `tag:app`; the exit-node example already advertises
-`tag:exit`.
+ACLs. Tag app hosts with `tag:app`; exit advertising uses `tag:exit`.
 
 On clients that should use the remote LAN, enable route acceptance. The client
 option `exit-node-allow-lan-access` keeps that client's own LAN reachable while

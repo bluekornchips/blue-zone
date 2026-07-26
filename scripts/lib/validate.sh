@@ -276,6 +276,86 @@ validate_startup_order() {
 	return 0
 }
 
+# Return 0 when a comma-separated list contains an exact entry.
+#
+# Inputs:
+# - $1: comma-separated list such as exit,frigate
+# - $2: entry to look for
+csv_contains() {
+	local list="$1"
+	local want="$2"
+
+	[[ ",${list}," == *",${want},"* ]]
+
+	return $?
+}
+
+# Validate a comma-separated Tailscale services list for the LXC profile.
+#
+# Inputs:
+# - $1: comma-separated services such as exit,frigate
+#
+# Returns:
+# - 0 when every entry is exit or frigate with no duplicates and at least one entry
+# - 1 when empty, unknown, or duplicated
+validate_tailscale_services() {
+	local services="$1"
+
+	if [[ ! "${services}" =~ ^(exit|frigate)(,(exit|frigate))*$ ]]; then
+		echo "validate_tailscale_services:: unsupported service in '${services}'" >&2
+		return 1
+	fi
+
+	local entries
+	IFS=, read -ra entries <<<"${services}"
+	local seen=""
+	local entry
+	for entry in "${entries[@]}"; do
+		if csv_contains "${seen}" "${entry}"; then
+			echo "validate_tailscale_services:: duplicate service '${entry}'" >&2
+			return 1
+		fi
+		seen="${seen:+${seen},}${entry}"
+	done
+
+	return 0
+}
+
+# Convert a host IPv4 CIDR to its network CIDR.
+#
+# Inputs:
+# - $1: host CIDR such as 203.0.113.51/24
+#
+# Outputs:
+# - network CIDR such as 203.0.113.0/24 on stdout
+#
+# Returns:
+# - 0 on success
+# - 1 when the CIDR is invalid
+ipv4_network_cidr() {
+	local cidr="$1"
+
+	validate_cidr "${cidr}" || return 1
+
+	local ip="${cidr%%/*}"
+	local prefix="${cidr##*/}"
+	local o1 o2 o3 o4
+	IFS=. read -r o1 o2 o3 o4 <<<"${ip}"
+
+	# Pack the four octets into one integer, zero out the host bits below the
+	# prefix, then unpack back into octets for printing.
+	local ip_int=$(((10#${o1} << 24) + (10#${o2} << 16) + (10#${o3} << 8) + 10#${o4}))
+	local mask=0
+	((prefix > 0)) && mask=$((0xFFFFFFFF << (32 - 10#${prefix})))
+	local net=$((ip_int & mask))
+
+	printf '%d.%d.%d.%d/%d' \
+		$(((net >> 24) & 255)) $(((net >> 16) & 255)) \
+		$(((net >> 8) & 255)) $((net & 255)) "$((10#${prefix}))"
+
+	return 0
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 	echo "validate.sh:: library, source it, do not execute it directly" >&2
 	exit 1

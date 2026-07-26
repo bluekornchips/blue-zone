@@ -138,7 +138,8 @@ make restart VMID=100 SERVICE=frigate
 make destroy VMID=100
 ```
 
-`make start`, `make stop`, and `make restart` only act on Compose containers
-inside the guest. They do not start or stop the Proxmox VM or LXC. Tailscale
-and LM Studio guests have no Compose services, so those Make targets do not
-apply to them.
+On a Debian service guest, `make start`, `make stop`, and `make restart` only
+act on Compose containers inside the guest, never on the Proxmox VM itself.
+Make reads `type` from `config.json`, so the same targets against an `lxc`
+guest control the container instead. See
+[LXC power control](../guests.md#day-to-day-lxc-power-control).

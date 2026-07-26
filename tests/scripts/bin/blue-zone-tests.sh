@@ -22,6 +22,7 @@ setup_file() {
 	[[ "${output}" == *"backup"* ]]
 	[[ "${output}" == *"compose"* ]]
 	[[ "${output}" == *"proxmox"* ]]
+	[[ "${output}" == *"guest <vmid> [start|stop|restart|destroy|--force]"* ]]
 }
 
 @test "blue-zone:: unknown command fails" {

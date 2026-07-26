@@ -26,16 +26,19 @@ labels only.
 
 ## Day-to-day LXC power control
 
-To stop, start, or reboot a managed LXC on the Proxmox node, use `pct` over
-SSH to `pve_host` from `config.json`:
+To stop, start, or reboot a managed LXC, use the guest command. It reads
+`pve_host` from `config.json` and runs `pct` on the node:
 
 ```bash
-pve_host="$(jq -r '.pve_host' "${HOME}/.blue-zone/guests/${vmid}/config.json")"
-ssh "${pve_host}" pct stop "${vmid}"
-ssh "${pve_host}" pct start "${vmid}"
-ssh "${pve_host}" pct reboot "${vmid}"
+./scripts/bin/blue-zone.sh guest 101 stop
+./scripts/bin/blue-zone.sh guest 101 start
+./scripts/bin/blue-zone.sh guest 101 restart
 ```
 
+`restart` maps to `pct reboot`. Add `--dry-run` to print the action without
+touching the node. `make stop VMID=101`, `make start VMID=101`, and
+`make restart VMID=101` route to the same commands for `lxc` guests.
+
 Managed guests also use `onboot=1`, so they start with the Proxmox host.
-Use `./scripts/bin/blue-zone.sh guest <vmid> --destroy` or `--force` when you
+Use `./scripts/bin/blue-zone.sh guest <vmid> destroy` or `--force` when you
 need a guarded destroy or full rebuild, not day-to-day power control.
