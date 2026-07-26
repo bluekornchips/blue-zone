@@ -132,8 +132,8 @@ _guest() {
 		;;
 	--force)
 		guest_force_preflight || return 1
-		echo "_guest:: --force; destroy configured VMID ${GUEST_VMID} first"
-		if ! destroy_guest; then
+		echo "_guest:: --force; destroy configured VMID ${GUEST_VMID} first, ignore name"
+		if ! destroy_guest true; then
 			echo "_guest:: --force; destroy failed, refusing to provision" >&2
 			return 1
 		fi

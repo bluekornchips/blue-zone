@@ -180,6 +180,60 @@ qm_status_state() {
 	return $?
 }
 
+# Refuse template or unmanaged tag. No name check.
+#
+# Inputs:
+# - $1: full config text
+# - $2: optional log prefix, default assert_managed_and_not_template
+#
+# Returns:
+# - 0 when the guest is managed and not a template
+# - 1 when any gate fails
+assert_managed_and_not_template() {
+	local config="$1"
+	local prefix="${2:-assert_managed_and_not_template}"
+	local template
+
+	template="$(config_value "${config}" template)"
+	if [[ "${template}" == "1" ]]; then
+		echo "${prefix}:: refusing template" >&2
+		return 1
+	fi
+	if ! config_has_managed_tag "${config}"; then
+		echo "${prefix}:: refusing unmanaged guest" >&2
+		return 1
+	fi
+
+	return 0
+}
+
+# Refuse unexpected name/hostname. No tag or template check.
+#
+# Inputs:
+# - $1: full config text
+# - $2: expected name
+# - $3: name key, name or hostname
+# - $4: optional log prefix, default assert_expected_name
+#
+# Returns:
+# - 0 when the name matches
+# - 1 when it does not
+assert_expected_name() {
+	local config="$1"
+	local expected_name="$2"
+	local name_key="${3:-name}"
+	local prefix="${4:-assert_expected_name}"
+	local current_name
+
+	current_name="$(config_value "${config}" "${name_key}")"
+	if [[ "${current_name}" != "${expected_name}" ]]; then
+		echo "${prefix}:: refusing guest with unexpected ${name_key}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
 # Refuse template, unmanaged tag, or unexpected name/hostname.
 #
 # Inputs:
@@ -196,23 +250,9 @@ assert_managed_guest() {
 	local expected_name="$2"
 	local name_key="${3:-name}"
 	local prefix="${4:-assert_managed_guest}"
-	local template
-	local current_name
 
-	template="$(config_value "${config}" template)"
-	if [[ "${template}" == "1" ]]; then
-		echo "${prefix}:: refusing template" >&2
-		return 1
-	fi
-	if ! config_has_managed_tag "${config}"; then
-		echo "${prefix}:: refusing unmanaged guest" >&2
-		return 1
-	fi
-	current_name="$(config_value "${config}" "${name_key}")"
-	if [[ "${current_name}" != "${expected_name}" ]]; then
-		echo "${prefix}:: refusing guest with unexpected ${name_key}" >&2
-		return 1
-	fi
+	assert_managed_and_not_template "${config}" "${prefix}" || return 1
+	assert_expected_name "${config}" "${expected_name}" "${name_key}" "${prefix}" || return 1
 
 	return 0
 }

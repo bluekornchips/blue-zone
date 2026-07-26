@@ -197,6 +197,7 @@ EOF
 	_run_guest --force --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"destroy_guest:: dry-run"* ]]
+	[[ "${output}" == *"ignore name"* ]]
 	[[ "${output}" == *"run_guest:: dry-run"* ]]
 }
 

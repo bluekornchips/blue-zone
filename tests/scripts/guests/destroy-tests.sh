@@ -29,6 +29,7 @@ _write_guest_config() {
 
 _run_destroy() {
 	local detach="${1:-false}"
+	local ignore_name="${2:-false}"
 
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
@@ -39,7 +40,7 @@ _run_destroy() {
 		bash <(cat \
 			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
 			"${DESTROY}") \
-		100 test-guest "${detach}"
+		100 test-guest "${detach}" "${ignore_name}"
 
 	return 0
 }
@@ -98,6 +99,25 @@ _write_vendor_snippet() {
 	_run_destroy
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unexpected name"* ]]
+	_assert_no_fake_call "qm <destroy> <100>"
+}
+
+@test "destroy.sh:: ignore name destroys managed guest with mismatched name" {
+	_write_guest_config $'name: other-guest\ntags: blue-zone\n'
+	_write_vendor_snippet
+
+	_run_destroy false true
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "qm <destroy> <100> <--purge>"
+	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
+}
+
+@test "destroy.sh:: ignore name still refuses unmanaged guest" {
+	_write_guest_config $'name: other-guest\ntags: other\n'
+
+	_run_destroy false true
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unmanaged"* ]]
 	_assert_no_fake_call "qm <destroy> <100>"
 }
 

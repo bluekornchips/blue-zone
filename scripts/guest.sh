@@ -189,6 +189,9 @@ run_guest() {
 
 # Destroy one managed guest on PVE_HOST.
 #
+# Inputs:
+# - $1: optional ignore_name, true skips remote name/hostname match
+#
 # Side Effects:
 # - Runs unified destroy.sh with BACKEND and detach policy for GUEST_TYPE
 #
@@ -196,8 +199,10 @@ run_guest() {
 # - 0 on success or dry-run
 # - 1 on failure
 destroy_guest() {
+	local ignore_name="${1:-false}"
 	local backend
 	local detach
+	local scope="marker, name, and non-template status"
 
 	case "${GUEST_TYPE}" in
 	lxc)
@@ -222,12 +227,15 @@ destroy_guest() {
 		;;
 	esac
 
+	if [[ "${ignore_name}" == "true" ]]; then
+		scope="marker and non-template status, ignore name,"
+	fi
 	if dry_run_note "destroy_guest" \
-		"would verify marker, name, and non-template status before destroying configured VMID ${GUEST_VMID}"; then
+		"would verify ${scope} before destroying configured VMID ${GUEST_VMID}"; then
 		return 0
 	fi
 
-	echo "destroy_guest:: verify and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
+	echo "destroy_guest:: verify (${scope}) and destroy configured VMID ${GUEST_VMID} on ${PVE_HOST}"
 	if ! pve_run_remote_files \
 		--env "BACKEND=${backend}" \
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
@@ -235,7 +243,8 @@ destroy_guest() {
 		-- \
 		"${GUEST_VMID}" \
 		"${GUEST_NAME}" \
-		"${detach}"; then
+		"${detach}" \
+		"${ignore_name}"; then
 		echo "destroy_guest:: remote safety gate or destroy failed" >&2
 		return 1
 	fi

@@ -216,6 +216,25 @@ Put `TS_AUTHKEY`, `SMTP_PASSWORD`, and optional `SMTP_USERNAME` /
 
 Harden skips risky auto-lock steps such as firewall or 2FA changes.
 
+## Shodan audit
+
+`scripts/bin/shodan-audit.sh` is a companion tool, not a `blue-zone` subcommand.
+It queries Shodan's REST API for a public IPv4 address and flags watched
+management ports. Use it to check what the internet already sees after harden
+and Tailscale setup.
+
+Requires `curl`, `jq`, and `SHODAN_API_KEY`. Without an IP argument, the script
+detects the current public IPv4 address. Without `--scan`, results come from
+Shodan's cache and may be hours or days old. `--scan` requests an active scan
+and consumes one Shodan scan credit.
+
+```bash
+export SHODAN_API_KEY='your-key'
+./scripts/bin/shodan-audit.sh
+./scripts/bin/shodan-audit.sh 203.0.113.10
+./scripts/bin/shodan-audit.sh --scan -y 203.0.113.10
+```
+
 ## Guest profiles
 
 Profile setup for Debian services, Tailscale LXC, LM Studio LXC, OPNsense,

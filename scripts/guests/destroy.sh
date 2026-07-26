@@ -8,6 +8,7 @@
 VMID="${1:-}"
 EXPECTED_NAME="${2:-}"
 DETACH="${3:-false}"
+IGNORE_NAME="${4:-false}"
 BACKEND="${BACKEND:-qm}"
 SNIPPETS_DIR="${SNIPPETS_DIR:-/var/lib/vz/snippets}"
 SNIPPET_NAME="blue-zone-vendor-${VMID}.yaml"
@@ -17,6 +18,9 @@ VM_CONFIG_RESULT="${VM_CONFIG_RESULT-}"
 #
 # Inputs:
 # - $1: full config text
+#
+# Reads environment:
+# - IGNORE_NAME: when true, skip name/hostname match and key on VMID plus managed tag
 #
 # Returns:
 # - 0 when ownership checks pass
@@ -28,7 +32,14 @@ verify_ownership() {
 	if [[ "${BACKEND}" == "pct" ]]; then
 		name_key="hostname"
 	fi
-	assert_managed_guest "${config}" "${EXPECTED_NAME}" "${name_key}" verify_ownership || return 1
+	assert_managed_and_not_template "${config}" verify_ownership || return 1
+	if [[ "${IGNORE_NAME}" != "true" ]]; then
+		assert_expected_name \
+			"${config}" \
+			"${EXPECTED_NAME}" \
+			"${name_key}" \
+			verify_ownership || return 1
+	fi
 	if [[ "${BACKEND}" == "pct" ]]; then
 		if [[ "$(config_value "${config}" unprivileged)" != "1" ]]; then
 			echo "verify_ownership:: refusing privileged CTID ${VMID}" >&2

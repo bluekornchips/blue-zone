@@ -53,6 +53,8 @@ _write_guest_config() {
 }
 
 _run_destroy() {
+	local ignore_name="${1:-false}"
+
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
 		FAKE_ROOT="${FAKE_ROOT}" \
@@ -64,7 +66,7 @@ _run_destroy() {
 		bash <(cat \
 			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
 			"${DESTROY}") \
-		101 test-guest false
+		101 test-guest false "${ignore_name}"
 
 	return 0
 }
@@ -100,6 +102,16 @@ _run_destroy() {
 	_write_guest_config $'hostname: test-guest\ntags: blue-zone\nunprivileged: 1\n'
 
 	_run_destroy
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "pct <destroy> <101>"
+	[[ ! -f "${CONF_DIR}/101.config" ]]
+	[[ -f "${STATE_PATH}/tailscaled.state" ]]
+}
+
+@test "destroy.sh::pct:: ignore name destroys managed CT with mismatched hostname" {
+	_write_guest_config $'hostname: other-guest\ntags: blue-zone\nunprivileged: 1\n'
+
+	_run_destroy true
 	[[ "${status}" -eq 0 ]]
 	_assert_fake_call "pct <destroy> <101>"
 	[[ ! -f "${CONF_DIR}/101.config" ]]
