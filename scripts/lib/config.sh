@@ -65,6 +65,28 @@ guest_config_path() {
 	return 0
 }
 
+# Read the LAN IPv4 address from another guest's config.json.
+#
+# Inputs:
+# - $1: VMID of the guest whose .ip to read
+#
+# Returns:
+# - 0 and prints the address without a CIDR suffix
+# - 1 when the config is missing or .ip is not a string
+guest_lan_ip() {
+	local vmid="$1"
+	local config
+
+	config="$(guest_config_path "${vmid}")" || return 1
+	if [[ ! -f "${config}" ]]; then
+		echo "guest_lan_ip:: missing ${config}" >&2
+		return 1
+	fi
+	jq -er '.ip | select(type == "string") | split("/")[0]' "${config}"
+
+	return $?
+}
+
 backup_config_path() {
 	local dir
 	local vmid
@@ -229,6 +251,8 @@ load_guest_config() {
 	GUEST_CONFIG_LXC_STATE_PATH=""
 	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_LXC_ROOTFS_GB}"
 	GUEST_CONFIG_SERVICES=""
+	GUEST_CONFIG_LAN_CIDR=""
+	GUEST_CONFIG_FRIGATE_VMID=""
 	guest_config_type_call "${config}" || return 1
 
 	local memory_mb
@@ -276,8 +300,9 @@ load_guest_config() {
 		LXC_ROOTFS_GB="${GUEST_CONFIG_LXC_ROOTFS_GB}"
 		SERVICES="${GUEST_CONFIG_SERVICES}"
 		LAN_CIDR="${GUEST_CONFIG_LAN_CIDR}"
+		FRIGATE_VMID="${GUEST_CONFIG_FRIGATE_VMID}"
 		export LXC_PROFILE LXC_BRIDGE LXC_OSTEMPLATE LXC_STATE_PATH LXC_ROOTFS_GB
-		export SERVICES LAN_CIDR
+		export SERVICES LAN_CIDR FRIGATE_VMID
 	fi
 
 	return 0

@@ -146,28 +146,6 @@ setup() {
 	[[ "${status}" -eq 1 ]]
 }
 
-@test "validate_tailscale_services:: accepts exit and frigate without duplicates" {
-	run validate_tailscale_services "exit"
-	[[ "${status}" -eq 0 ]]
-
-	run validate_tailscale_services "frigate"
-	[[ "${status}" -eq 0 ]]
-
-	run validate_tailscale_services "exit,frigate"
-	[[ "${status}" -eq 0 ]]
-}
-
-@test "validate_tailscale_services:: rejects empty unknown and duplicates" {
-	run validate_tailscale_services ""
-	[[ "${status}" -eq 1 ]]
-
-	run validate_tailscale_services "serve"
-	[[ "${status}" -eq 1 ]]
-
-	run validate_tailscale_services "exit,exit"
-	[[ "${status}" -eq 1 ]]
-}
-
 @test "ipv4_network_cidr:: derives network from host CIDR" {
 	run ipv4_network_cidr "203.0.113.51/24"
 	[[ "${status}" -eq 0 ]]

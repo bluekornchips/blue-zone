@@ -186,7 +186,62 @@ EOF
 	[[ "${GUEST_USER}" == "root" ]]
 }
 
-@test "load_guest_config:: loads services exit and frigate from ip" {
+@test "load_guest_config:: loads services exit and frigate from an object" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": {
+    "exit": true,
+    "frigate": 200
+  }
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	load_guest_config 100
+	[[ "${SERVICES}" == "exit,frigate:200" ]]
+	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
+	[[ "${FRIGATE_VMID}" == "200" ]]
+}
+
+@test "load_guest_config:: defaults exit to false and skips frigate when absent" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": {}
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	load_guest_config 100
+	[[ "${SERVICES}" == "" ]]
+	[[ "${LAN_CIDR}" == "" ]]
+	[[ "${FRIGATE_VMID}" == "" ]]
+}
+
+@test "load_guest_config:: rejects services given as an array" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "lxc",
@@ -206,9 +261,88 @@ EOF
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
-	load_guest_config 100
-	[[ "${SERVICES}" == "exit,frigate" ]]
-	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
+	run load_guest_config 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"services must be an object"* ]]
+}
+
+@test "load_guest_config:: rejects a non-boolean services.exit" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": {
+    "exit": 1
+  }
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	run load_guest_config 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"services.exit must be true or false"* ]]
+}
+
+@test "load_guest_config:: rejects a non-integer services.frigate" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": {
+    "frigate": "abc"
+  }
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	run load_guest_config 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"services.frigate must be an integer VMID"* ]]
+}
+
+@test "guest_lan_ip:: returns the guest LAN address without CIDR" {
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/200"
+	# shellcheck disable=SC2031
+	cat >"${BLUE_ZONE_HOME}/guests/200/config.json" <<'EOF'
+{
+  "type": "debian",
+  "pve_host": "test-pve",
+  "name": "frigate-guest",
+  "ip": "203.0.113.10/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+
+	run guest_lan_ip 200
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "203.0.113.10" ]]
+}
+
+@test "guest_lan_ip:: fails when the guest config is missing" {
+	run guest_lan_ip 999
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"missing"* ]]
 }
 
 @test "load_guest_config:: rejects unknown services entry" {
@@ -222,7 +356,9 @@ EOF
   "ip": "203.0.113.51/24",
   "gateway": "203.0.113.1",
   "state_path": "/var/lib/blue-zone/guests/100/tailscale",
-  "services": ["serve"]
+  "services": {
+    "serve": 1
+  }
 }
 EOF
 	# shellcheck disable=SC2031

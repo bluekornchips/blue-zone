@@ -15,15 +15,23 @@ APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
 
 # Return 0 when the comma-separated services list contains the named service.
+# Matches a bare name or a name with a colon suffix, such as frigate:100.
 # Stays local to this module because the remote provision bundle ships without
 # scripts/lib/validate.sh, so csv_contains is not available on the node.
 _tailscale_has_service() {
 	local services="$1"
 	local want="$2"
+	local entries
+	local entry
 
-	[[ ",${services}," == *",${want},"* ]]
+	IFS=, read -ra entries <<<"${services}"
+	for entry in "${entries[@]}"; do
+		if [[ "${entry}" == "${want}" || "${entry}" == "${want}:"* ]]; then
+			return 0
+		fi
+	done
 
-	return $?
+	return 1
 }
 
 tailscale_set_mount_target() {
@@ -41,26 +49,25 @@ tailscale_prepare_state() {
 
 # Append tailscale-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
 #
-# Frigate has no configurable target: when the frigate service is enabled,
-# Serve always points at the Proxmox host's resolved address on the default
-# Frigate port.
+# When services includes frigate:<vmid>, Serve targets that guest's LAN IP from
+# guests/<vmid>/config.json on the default Frigate port.
 #
 # Reads environment:
-# - SERVICES, PVE_HOST, TS_AUTHKEY, TS_EXTRA_ARGS, LAN_CIDR
+# - SERVICES, FRIGATE_VMID, TS_AUTHKEY, TS_EXTRA_ARGS, LAN_CIDR
 #
 # Side Effects:
 # - Appends to GUEST_PROVISION_ENV
 #
 # Returns:
 # - 0 on success
-# - 1 when PVE_HOST cannot be resolved for a frigate target
+# - 1 when the Frigate guest LAN IP cannot be resolved
 tailscale_provision_env() {
 	local frigate_target=""
 
 	if _tailscale_has_service "${SERVICES}" "frigate"; then
-		local frigate_host
-		frigate_host="$(ssh_config_hostname "${PVE_HOST}")" || return 1
-		frigate_target="${frigate_host}:${DEFAULT_FRIGATE_PORT}"
+		local frigate_ip
+		frigate_ip="$(guest_lan_ip "${FRIGATE_VMID}")" || return 1
+		frigate_target="${frigate_ip}:${DEFAULT_FRIGATE_PORT}"
 	fi
 
 	GUEST_PROVISION_ENV+=(

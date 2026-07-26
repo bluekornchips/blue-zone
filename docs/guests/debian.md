@@ -91,26 +91,8 @@ and sky so false detections and unnecessary inference drop further.
 
 ## Tailscale Serve for Frigate
 
-When Tailscale runs on the Proxmox host after `proxmox setup`, Serve can publish
-Frigate without installing Tailscale in the guest. Frigate port `8971` uses a
-self-signed certificate, so use Tailscale's `https+insecure` backend scheme:
-
-```bash
-vmid=100
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
-config="${home}/guests/${vmid}/config.json"
-pve_host="$(jq -r '.pve_host' "${config}")"
-frigate_ip="$(jq -r '.ip | split("/")[0]' "${config}")"
-ssh "${pve_host}" tailscale serve reset
-ssh "${pve_host}" tailscale serve --bg \
-  "https+insecure://${frigate_ip}:8971"
-ssh "${pve_host}" tailscale serve status
-```
-
-`--bg` persists the Serve configuration across daemon and host restarts.
-Access remains tailnet-only; use Tailscale grants or ACLs to limit which
-members can reach the host. Reset removes every existing Serve mapping on that
-host, so omit it when other mappings must remain.
+Publish Frigate through the Tailscale LXC profile `frigate` service. See
+[tailscale.md](tailscale.md).
 
 ## Compose commands
 

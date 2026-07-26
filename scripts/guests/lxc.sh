@@ -44,20 +44,82 @@ guest_lxc_parse_config() {
 	validate_lxc_state_path "${GUEST_CONFIG_VMID}" "${GUEST_CONFIG_LXC_STATE_PATH}" || return 1
 	GUEST_CONFIG_TEMPLATE=0
 
-	GUEST_CONFIG_SERVICES="$(jq -er '
-		(.services // [])
-		| if type != "array" then error("services must be an array") else . end
-		| map(select(type == "string"))
-		| join(",")
-	' "${config}")" || return 1
+	GUEST_CONFIG_SERVICES=""
 	GUEST_CONFIG_LAN_CIDR=""
+	GUEST_CONFIG_FRIGATE_VMID=""
 
-	if [[ "${GUEST_CONFIG_LXC_PROFILE}" == "tailscale" && -n "${GUEST_CONFIG_SERVICES}" ]]; then
-		validate_tailscale_services "${GUEST_CONFIG_SERVICES}" || return 1
-		if csv_contains "${GUEST_CONFIG_SERVICES}" "exit"; then
-			GUEST_CONFIG_LAN_CIDR="$(ipv4_network_cidr "${GUEST_CONFIG_STATIC_IP}")" || return 1
-		fi
+	if [[ "${GUEST_CONFIG_LXC_PROFILE}" == "tailscale" ]]; then
+		guest_lxc_parse_tailscale_services "${config}" || return 1
 	fi
+
+	return 0
+}
+
+# Parse the tailscale profile's services object into GUEST_CONFIG_SERVICES,
+# GUEST_CONFIG_LAN_CIDR, and GUEST_CONFIG_FRIGATE_VMID.
+#
+# services is an object, not an array: `exit` is a boolean gate, defaulting to
+# false, and every other supported key names its target as an integer VMID.
+#
+# Inputs:
+# - $1: path to config.json
+#
+# Reads environment:
+# - GUEST_CONFIG_STATIC_IP
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_SERVICES, GUEST_CONFIG_LAN_CIDR, GUEST_CONFIG_FRIGATE_VMID
+#
+# Returns:
+# - 0 when services is well-formed
+# - 1 when services has the wrong shape, an unsupported key, or a bad value
+guest_lxc_parse_tailscale_services() {
+	local config="$1"
+	local services_type
+
+	services_type="$(jq -er '(.services // {}) | type' "${config}")" || return 1
+	if [[ "${services_type}" != "object" ]]; then
+		echo "load_guest_config:: services must be an object" >&2
+		return 1
+	fi
+
+	local unknown_keys
+	unknown_keys="$(jq -er '(.services // {}) | (keys - ["exit", "frigate"]) | join(",")' "${config}")" || return 1
+	if [[ -n "${unknown_keys}" ]]; then
+		echo "load_guest_config:: unsupported service key '${unknown_keys}'" >&2
+		return 1
+	fi
+
+	local exit_enabled
+	exit_enabled="$(jq -er '
+		(.services.exit // false)
+		| if type == "boolean" then tostring
+		  else error("services.exit must be true or false")
+		  end
+	' "${config}")" || return 1
+
+	local frigate_present
+	frigate_present="$(jq -er '(.services // {}) | has("frigate") | tostring' "${config}")" || return 1
+
+	local entries=()
+	if [[ "${exit_enabled}" == "true" ]]; then
+		entries+=("exit")
+		GUEST_CONFIG_LAN_CIDR="$(ipv4_network_cidr "${GUEST_CONFIG_STATIC_IP}")" || return 1
+	fi
+	if [[ "${frigate_present}" == "true" ]]; then
+		GUEST_CONFIG_FRIGATE_VMID="$(jq -er '
+			.services.frigate
+			| if type == "number" and floor == . then (floor | tostring)
+			  else error("services.frigate must be an integer VMID")
+			  end
+		' "${config}")" || return 1
+		validate_vmid "${GUEST_CONFIG_FRIGATE_VMID}" || return 1
+		entries+=("frigate:${GUEST_CONFIG_FRIGATE_VMID}")
+	fi
+	GUEST_CONFIG_SERVICES="$(
+		IFS=,
+		echo "${entries[*]:-}"
+	)"
 
 	return 0
 }

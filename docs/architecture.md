@@ -176,7 +176,9 @@ compose file is loaded. Make targets call this CLI and do not parse private
 config themselves.
 
 Tailscale stays on the dedicated LXC profile for exit-node and LAN subnet
-routing. It is not installed into OPNsense by this tool.
+routing. It is not installed into OPNsense by this tool. Host Tailscale from
+`proxmox setup` is for host identity only, SSH and notifications over the
+tailnet, not LAN routing or service Serve.
 
 ## Backups
 

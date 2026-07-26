@@ -290,37 +290,6 @@ csv_contains() {
 	return $?
 }
 
-# Validate a comma-separated Tailscale services list for the LXC profile.
-#
-# Inputs:
-# - $1: comma-separated services such as exit,frigate
-#
-# Returns:
-# - 0 when every entry is exit or frigate with no duplicates and at least one entry
-# - 1 when empty, unknown, or duplicated
-validate_tailscale_services() {
-	local services="$1"
-
-	if [[ ! "${services}" =~ ^(exit|frigate)(,(exit|frigate))*$ ]]; then
-		echo "validate_tailscale_services:: unsupported service in '${services}'" >&2
-		return 1
-	fi
-
-	local entries
-	IFS=, read -ra entries <<<"${services}"
-	local seen=""
-	local entry
-	for entry in "${entries[@]}"; do
-		if csv_contains "${seen}" "${entry}"; then
-			echo "validate_tailscale_services:: duplicate service '${entry}'" >&2
-			return 1
-		fi
-		seen="${seen:+${seen},}${entry}"
-	done
-
-	return 0
-}
-
 # Convert a host IPv4 CIDR to its network CIDR.
 #
 # Inputs:

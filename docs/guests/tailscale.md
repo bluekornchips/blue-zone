@@ -10,20 +10,25 @@ inside the CT.
 
 Set `type` to `lxc` and `profile` to `tailscale` in `config.json`. Put
 `TS_AUTHKEY` in `guests/<vmid>/tailscale/secrets.env`. Enable behavior with
-the `services` array:
+the `services` object:
 
 ```json
 "ip": "203.0.113.51/24",
-"services": ["exit", "frigate"]
+"services": {
+  "exit": true,
+  "frigate": 100
+}
 ```
 
-- `exit` advertises exit-node and the LAN network derived from `ip`, tagged
-  `tag:exit`. Example: `203.0.113.51/24` advertises `203.0.113.0/24`.
-- `frigate` runs Tailscale Serve inside the CT to
-  `https+insecure://` plus the Proxmox host's resolved address on port
-  `8971`. No target field to set; the host address comes from `pve_host`.
-  This is container side serve. Host side Serve for Frigate remains documented in
-  [debian.md](debian.md).
+`services` keys are `exit` and `frigate`. `exit` is a boolean gate, and
+defaults to `false` when absent. `frigate` names the Frigate guest's VMID as
+an integer; omit the key to disable it.
+
+- `exit: true` advertises exit-node and the LAN network derived from `ip`,
+  tagged `tag:exit`. Example: `203.0.113.51/24` advertises `203.0.113.0/24`.
+- `frigate: <vmid>` runs Tailscale Serve inside the CT to
+  `https+insecure://` plus that Frigate guest's LAN IP on port `8971`.
+  The address comes from `ip` in `guests/<vmid>/config.json`.
 
 Either service can stand alone. Both can be set together. Optional
 `TS_EXTRA_ARGS` in secrets.env is only for flags not covered by those

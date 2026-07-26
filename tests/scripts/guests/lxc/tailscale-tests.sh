@@ -15,6 +15,7 @@ setup_file() {
 setup() {
 	_setup_fake_root
 	source "${REPO_ROOT}/config/default-values.sh"
+	source "${REPO_ROOT}/scripts/lib/config.sh"
 	source "${REPO_ROOT}/scripts/lib/transport.sh"
 	source "${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
 	VMID=101
@@ -23,9 +24,12 @@ setup() {
 	SERVICES=""
 	LAN_CIDR=""
 	FRIGATE_TARGET=""
+	FRIGATE_VMID=""
 	PVE_HOST="test-pve"
 	HOST_DEV_ROOT="${FAKE_ROOT}"
-	export VMID TS_AUTHKEY TS_EXTRA_ARGS SERVICES LAN_CIDR FRIGATE_TARGET PVE_HOST HOST_DEV_ROOT
+	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
+	export VMID TS_AUTHKEY TS_EXTRA_ARGS SERVICES LAN_CIDR FRIGATE_TARGET
+	export FRIGATE_VMID PVE_HOST HOST_DEV_ROOT BLUE_ZONE_HOME
 	mkdir -p "${FAKE_ROOT}/dev/net"
 	: >"${FAKE_ROOT}/dev/net/tun"
 	_write_fake_bin pct <<'INNER'
@@ -36,22 +40,38 @@ INNER
 	return 0
 }
 
+_write_frigate_guest_config() {
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
+	cat >"${BLUE_ZONE_HOME}/guests/100/config.json" <<'EOF'
+{
+  "type": "debian",
+  "pve_host": "test-pve",
+  "name": "frigate-guest",
+  "ip": "203.0.113.10/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+
+	return 0
+}
+
 @test "tailscale::_tailscale_has_service finds members" {
-	run _tailscale_has_service "exit,frigate" "exit"
+	run _tailscale_has_service "exit,frigate:100" "exit"
 	[[ "${status}" -eq 0 ]]
 
-	run _tailscale_has_service "exit,frigate" "frigate"
+	run _tailscale_has_service "exit,frigate:100" "frigate"
 	[[ "${status}" -eq 0 ]]
 
 	run _tailscale_has_service "exit" "frigate"
 	[[ "${status}" -eq 1 ]]
 }
 
-@test "tailscale::provision_env derives frigate target from pve_host" {
-	_install_ssh
-	SERVICES="frigate"
+@test "tailscale::provision_env derives frigate target from frigate:vmid" {
+	_write_frigate_guest_config
+	SERVICES="frigate:100"
+	FRIGATE_VMID="100"
 	GUEST_PROVISION_ENV=()
-	export SERVICES
+	export SERVICES FRIGATE_VMID
 
 	tailscale_provision_env
 
