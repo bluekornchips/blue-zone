@@ -4,7 +4,7 @@
 # Private config tree: ~/.blue-zone/{proxmox,guests,ssh,backups}
 #
 
-source "${BASH_SOURCE%/*}/../../config/default-values.sh"
+source "${BASH_SOURCE%/*}/../../config/defaults.sh"
 source "${BASH_SOURCE%/*}/validate.sh"
 # shellcheck disable=SC1091
 source "${BASH_SOURCE%/*}/../guests/debian.sh"

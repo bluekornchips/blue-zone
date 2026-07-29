@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Thin entry for managed unprivileged LXC provision on a Proxmox node.
-# Bundle default-values.sh, proxmox-config.sh, lmstudio.sh, tailscale.sh,
+# Bundle defaults modules, the selected profile module,
 # provision-preflight.sh, and provision-guest.sh ahead.
 #
 # Idempotency: when a managed CT already exists and matches desired config,

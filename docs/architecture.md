@@ -50,16 +50,18 @@ helpers.
 `scripts/lib/proxmox/` and remotes `scripts/remote/proxmox-*.sh` own harden,
 Tailscale, and SMTP notifications. They pair with `~/.blue-zone/proxmox/`.
 
-`config/default-values.sh` holds every hardcoded operational default as a
-plain `DEFAULT_*` literal, never self-referential. A script that needs one
-applies the "if not set, use the default" formula itself at the point of
-use, for example `CORES="${CORES:-${DEFAULT_CORES}}"`, so a value set
-earlier by the environment or by another script always wins. Local scripts
-source it directly. Scripts shipped alone to a remote host, such as
+`config/defaults.sh` sources every module under `config/guests/`. Every
+hardcoded operational default is a plain `DEFAULT_*` literal, never
+self-referential. The aggregator keeps the module paths in
+`DEFAULT_VALUES_FILES`. A script that needs one default applies the "if not
+set, use the default" formula itself at the point of use, for example
+`CORES="${CORES:-${DEFAULT_CORES}}"`, so a value set earlier by the
+environment or by another script always wins. Local scripts source the
+aggregator. Scripts shipped alone to a remote host, such as
 `scripts/guests/debian/provision.sh`, `scripts/guests/lxc/provision.sh`,
-OPNsense provision modules, and `scripts/remote/docker.sh`, have its
-content bundled ahead of them before encoding, since a remote host has no
-checkout to source from.
+OPNsense provision modules, and `scripts/remote/docker.sh`, concatenate
+`"${DEFAULT_VALUES_FILES[@]}"` ahead of them before encoding, since a remote
+host has no checkout to source from.
 
 ## Guest lifecycle
 
@@ -78,7 +80,7 @@ alias. The node-side script completes read-only preflight first:
 Only then may it download an image, create a marked template, clone a marked
 guest, write a snippet, attach an optional data disk, enable start-at-boot, and
 start the guest. New templates grow the cloud image by `DEFAULT_DISK_GB` and
-use lean template memory and core defaults from `config/default-values.sh`.
+use lean template memory and core defaults from `config/defaults.sh`.
 
 Cloud-init vendor data enables key-only root SSH with the managed public key
 and installs qemu-guest-agent. Workstation guest SSH uses root with the managed
@@ -96,11 +98,15 @@ setup, would otherwise race that install for the dpkg lock.
 
 ### LXC profiles
 
-LM Studio and Tailscale use one shared unprivileged LXC provisioner under
-`scripts/guests/lxc/`, with profile helpers in `lmstudio.sh` and `tailscale.sh`.
+LXC profiles share one unprivileged provisioner under `scripts/guests/lxc/`.
+A profile is valid when `scripts/guests/lxc/<profile>.sh` exists. That module
+owns resource defaults, optional config parse, mount target, preflight, device
+attach, bootstrap, and health hooks. Provision bundles only the selected
+profile module plus the shared provision scripts.
+
 The CT root on configured guest storage, examples use `local-lvm`, is disposable.
 Durable state lives only on a host bind mount under
-`/var/lib/blue-zone/guests/<vmid>/<profile>`:
+`/var/lib/blue-zone/guests/<vmid>/<profile>`. Current modules:
 
 - LM Studio mounts to `/root/.lmstudio`
 - Tailscale mounts to `/var/lib/tailscale`
@@ -115,12 +121,16 @@ and configuration drift. `--force` destroys only the managed CT root and never
 deletes the bind path. Destroy refuses privileged CTs.
 
 When a managed CT already exists and matches desired config, provision starts
-it only and skips profile bootstrap. Bootstrap of Tailscale or LM Studio runs on
-create. Use `--force` to rebuild the disposable root and re-bootstrap.
+it only and skips profile bootstrap. Profile bootstrap runs on create. Use
+`--force` to rebuild the disposable root and re-bootstrap.
 Create always installs the managed root SSH key from the workstation public
 key. Debian guests use the same key model via cloud-init and `qm set --sshkeys`.
 
 Native packages run under systemd inside the CT. Docker nesting is not used.
+
+To add a profile: create `scripts/guests/lxc/<name>.sh`,
+`config/guests/<name>.sh`, examples and docs as needed, and tests.
+No allowlist edit is required.
 
 ### OPNsense
 

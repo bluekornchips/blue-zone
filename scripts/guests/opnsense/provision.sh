@@ -2,7 +2,7 @@
 #
 # Thin entry for OPNsense guest provision on a Proxmox node.
 # Requires a managed golden template with qemu-guest-agent installed.
-# Bundle default-values.sh, proxmox-config.sh, provision-preflight.sh,
+# Bundle defaults modules, proxmox-config.sh, provision-preflight.sh,
 # and provision-guest.sh ahead.
 #
 

@@ -63,6 +63,7 @@ INNER
 }
 
 _run_docker_install() {
+	_load_default_values
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
 		FAKE_ROOT="${FAKE_ROOT}" \
@@ -73,7 +74,7 @@ _run_docker_install() {
 		DPKG_DOCKER_STATUS="${DPKG_DOCKER_STATUS:-1}" \
 		APT_GET_STATUS="${APT_GET_STATUS:-0}" \
 		DOCKER_COMPOSE_STATUS="${DOCKER_COMPOSE_STATUS:-0}" \
-		bash <(cat "${REPO_ROOT}/config/default-values.sh" "${DOCKER_SCRIPT}")
+		bash <(cat "${DEFAULT_VALUES_FILES[@]}" "${DOCKER_SCRIPT}")
 
 	return 0
 }

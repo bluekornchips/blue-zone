@@ -105,7 +105,7 @@ ensure_docker() {
 
 	local docker_bundle
 	docker_bundle="$(bundle_files_to_temp \
-		"${REPO_ROOT}/config/default-values.sh" \
+		"${DEFAULT_VALUES_FILES[@]}" \
 		"${remote_script}")" || return 1
 	local remote_temp
 	remote_temp="$(stage_remote_temp "${docker_bundle}" "/tmp/blue-zone-docker.XXXXXX")" || {

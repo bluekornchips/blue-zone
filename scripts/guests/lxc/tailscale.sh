@@ -14,6 +14,84 @@ APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-${DEFAULT_APT_KEYRINGS_DIR}}"
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
 
+# Set workstation parse defaults for memory, cores, and rootfs.
+tailscale_resource_defaults() {
+	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_TAILSCALE_LXC_MEMORY_MB}"
+	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_TAILSCALE_LXC_CORES}"
+	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_TAILSCALE_LXC_ROOTFS_GB}"
+
+	return 0
+}
+
+# Parse the tailscale profile's services object into GUEST_CONFIG_SERVICES,
+# GUEST_CONFIG_LAN_CIDR, and GUEST_CONFIG_FRIGATE_VMID.
+#
+# services is an object, not an array: `exit` is a boolean gate, defaulting to
+# false, and every other supported key names its target as an integer VMID.
+#
+# Inputs:
+# - $1: path to config.json
+#
+# Reads environment:
+# - GUEST_CONFIG_STATIC_IP
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_SERVICES, GUEST_CONFIG_LAN_CIDR, GUEST_CONFIG_FRIGATE_VMID
+#
+# Returns:
+# - 0 when services is well-formed
+# - 1 when services has the wrong shape, an unsupported key, or a bad value
+tailscale_parse_config() {
+	local config="$1"
+	local services_type
+
+	services_type="$(jq -er '(.services // {}) | type' "${config}")" || return 1
+	if [[ "${services_type}" != "object" ]]; then
+		echo "load_guest_config:: services must be an object" >&2
+		return 1
+	fi
+
+	local unknown_keys
+	unknown_keys="$(jq -er '(.services // {}) | (keys - ["exit", "frigate"]) | join(",")' "${config}")" || return 1
+	if [[ -n "${unknown_keys}" ]]; then
+		echo "load_guest_config:: unsupported service key '${unknown_keys}'" >&2
+		return 1
+	fi
+
+	local exit_enabled
+	exit_enabled="$(jq -er '
+		(.services.exit // false)
+		| if type == "boolean" then tostring
+		  else error("services.exit must be true or false")
+		  end
+	' "${config}")" || return 1
+
+	local frigate_present
+	frigate_present="$(jq -er '(.services // {}) | has("frigate") | tostring' "${config}")" || return 1
+
+	local entries=()
+	if [[ "${exit_enabled}" == "true" ]]; then
+		entries+=("exit")
+		GUEST_CONFIG_LAN_CIDR="$(ipv4_network_cidr "${GUEST_CONFIG_STATIC_IP}")" || return 1
+	fi
+	if [[ "${frigate_present}" == "true" ]]; then
+		GUEST_CONFIG_FRIGATE_VMID="$(jq -er '
+			.services.frigate
+			| if type == "number" and floor == . then (floor | tostring)
+			  else error("services.frigate must be an integer VMID")
+			  end
+		' "${config}")" || return 1
+		validate_vmid "${GUEST_CONFIG_FRIGATE_VMID}" || return 1
+		entries+=("frigate:${GUEST_CONFIG_FRIGATE_VMID}")
+	fi
+	GUEST_CONFIG_SERVICES="$(
+		IFS=,
+		echo "${entries[*]:-}"
+	)"
+
+	return 0
+}
+
 # Return 0 when the comma-separated services list contains the named service.
 # Matches a bare name or a name with a colon suffix, such as frigate:100.
 # Stays local to this module because the remote provision bundle ships without

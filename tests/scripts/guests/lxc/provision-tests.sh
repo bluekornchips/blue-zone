@@ -146,6 +146,7 @@ _run_provision() {
 	local vmid="${1:-101}"
 	local name="${2:-test-guest}"
 
+	_load_default_values
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
 		FAKE_ROOT="${FAKE_ROOT}" \
@@ -169,10 +170,9 @@ _run_provision() {
 		PCT_FAIL_START="${PCT_FAIL_START:-}" \
 		PCT_STATE="${PCT_STATE:-}" \
 		bash <(cat \
-			"${REPO_ROOT}/config/default-values.sh" \
+			"${DEFAULT_VALUES_FILES[@]}" \
 			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
-			"${REPO_ROOT}/scripts/guests/lxc/lmstudio.sh" \
-			"${REPO_ROOT}/scripts/guests/lxc/tailscale.sh" \
+			"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh" \
 			"${REPO_ROOT}/scripts/guests/lxc/provision-preflight.sh" \
 			"${REPO_ROOT}/scripts/guests/lxc/provision-guest.sh" \
 			"${PROVISION}") \

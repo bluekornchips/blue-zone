@@ -55,7 +55,7 @@ guest_provision_env() {
 # Build the type-specific remote provision file list into GUEST_PROVISION_FILES.
 guest_provision_files() {
 	GUEST_PROVISION_FILES=(
-		"${REPO_ROOT}/config/default-values.sh"
+		"${DEFAULT_VALUES_FILES[@]}"
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh"
 	)
 	guest_type_call provision_files || return 1

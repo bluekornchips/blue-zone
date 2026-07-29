@@ -6,6 +6,15 @@
 
 NVIDIA_DEVICES=()
 
+# Set workstation parse defaults for memory, cores, and rootfs.
+lmstudio_resource_defaults() {
+	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_LMSTUDIO_MEMORY_MB}"
+	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_LMSTUDIO_CORES}"
+	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_LMSTUDIO_ROOTFS_GB}"
+
+	return 0
+}
+
 lmstudio_set_mount_target() {
 	MOUNT_TARGET="/root/.lmstudio"
 

@@ -3,9 +3,35 @@
 # Workstation-side LXC guest hooks for guest.sh.
 #
 
+# Source scripts/guests/lxc/<profile>.sh into the current shell.
+#
+# Inputs:
+# - $1: profile name
+#
+# Reads environment:
+# - REPO_ROOT
+#
+# Returns:
+# - 0 when the module loads
+# - 1 when the module is missing or source fails
+guest_lxc_source_profile() {
+	local profile="$1"
+	local profile_lib="${REPO_ROOT}/scripts/guests/lxc/${profile}.sh"
+
+	if [[ ! -f "${profile_lib}" ]]; then
+		echo "guest_lxc_source_profile:: missing ${profile_lib}" >&2
+		return 1
+	fi
+	# shellcheck disable=SC1090
+	source "${profile_lib}" || return 1
+
+	return 0
+}
+
 # Parse and validate LXC-only guest config.
 guest_lxc_parse_config() {
 	local config="$1"
+	local fn
 
 	GUEST_CONFIG_LXC_PROFILE="$(jq -er '(.profile // "") | select(type == "string")' "${config}")" || return 1
 	GUEST_CONFIG_LXC_BRIDGE="$(jq -er '(.bridge // "") | select(type == "string")' "${config}")" || return 1
@@ -14,21 +40,14 @@ guest_lxc_parse_config() {
 	GUEST_CONFIG_LXC_STATE_PATH="$(jq -er '(.state_path // "") | select(type == "string")' "${config}")" || return 1
 	validate_lxc_profile "${GUEST_CONFIG_LXC_PROFILE}" || return 1
 
-	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_LXC_MEMORY_MB}"
-	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_LXC_CORES}"
-	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_LXC_ROOTFS_GB}"
-	case "${GUEST_CONFIG_LXC_PROFILE}" in
-	lmstudio)
-		GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_LMSTUDIO_MEMORY_MB}"
-		GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_LMSTUDIO_CORES}"
-		GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_LMSTUDIO_ROOTFS_GB}"
-		;;
-	tailscale)
-		GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_TAILSCALE_LXC_MEMORY_MB}"
-		GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_TAILSCALE_LXC_CORES}"
-		GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_TAILSCALE_LXC_ROOTFS_GB}"
-		;;
-	esac
+	guest_lxc_source_profile "${GUEST_CONFIG_LXC_PROFILE}" || return 1
+	fn="${GUEST_CONFIG_LXC_PROFILE}_resource_defaults"
+	if ! declare -F "${fn}" >/dev/null 2>&1; then
+		echo "load_guest_config:: missing ${fn}" >&2
+		return 1
+	fi
+	"${fn}" || return 1
+
 	GUEST_CONFIG_LXC_ROOTFS_GB="$(jq -er --argjson d "${GUEST_CONFIG_LXC_ROOTFS_GB}" \
 		'(.rootfs_gb // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
 	validate_positive_int "rootfs_gb" "${GUEST_CONFIG_LXC_ROOTFS_GB}" 4 1024 || return 1
@@ -48,78 +67,10 @@ guest_lxc_parse_config() {
 	GUEST_CONFIG_LAN_CIDR=""
 	GUEST_CONFIG_FRIGATE_VMID=""
 
-	if [[ "${GUEST_CONFIG_LXC_PROFILE}" == "tailscale" ]]; then
-		guest_lxc_parse_tailscale_services "${config}" || return 1
+	fn="${GUEST_CONFIG_LXC_PROFILE}_parse_config"
+	if declare -F "${fn}" >/dev/null 2>&1; then
+		"${fn}" "${config}" || return 1
 	fi
-
-	return 0
-}
-
-# Parse the tailscale profile's services object into GUEST_CONFIG_SERVICES,
-# GUEST_CONFIG_LAN_CIDR, and GUEST_CONFIG_FRIGATE_VMID.
-#
-# services is an object, not an array: `exit` is a boolean gate, defaulting to
-# false, and every other supported key names its target as an integer VMID.
-#
-# Inputs:
-# - $1: path to config.json
-#
-# Reads environment:
-# - GUEST_CONFIG_STATIC_IP
-#
-# Side Effects:
-# - Sets GUEST_CONFIG_SERVICES, GUEST_CONFIG_LAN_CIDR, GUEST_CONFIG_FRIGATE_VMID
-#
-# Returns:
-# - 0 when services is well-formed
-# - 1 when services has the wrong shape, an unsupported key, or a bad value
-guest_lxc_parse_tailscale_services() {
-	local config="$1"
-	local services_type
-
-	services_type="$(jq -er '(.services // {}) | type' "${config}")" || return 1
-	if [[ "${services_type}" != "object" ]]; then
-		echo "load_guest_config:: services must be an object" >&2
-		return 1
-	fi
-
-	local unknown_keys
-	unknown_keys="$(jq -er '(.services // {}) | (keys - ["exit", "frigate"]) | join(",")' "${config}")" || return 1
-	if [[ -n "${unknown_keys}" ]]; then
-		echo "load_guest_config:: unsupported service key '${unknown_keys}'" >&2
-		return 1
-	fi
-
-	local exit_enabled
-	exit_enabled="$(jq -er '
-		(.services.exit // false)
-		| if type == "boolean" then tostring
-		  else error("services.exit must be true or false")
-		  end
-	' "${config}")" || return 1
-
-	local frigate_present
-	frigate_present="$(jq -er '(.services // {}) | has("frigate") | tostring' "${config}")" || return 1
-
-	local entries=()
-	if [[ "${exit_enabled}" == "true" ]]; then
-		entries+=("exit")
-		GUEST_CONFIG_LAN_CIDR="$(ipv4_network_cidr "${GUEST_CONFIG_STATIC_IP}")" || return 1
-	fi
-	if [[ "${frigate_present}" == "true" ]]; then
-		GUEST_CONFIG_FRIGATE_VMID="$(jq -er '
-			.services.frigate
-			| if type == "number" and floor == . then (floor | tostring)
-			  else error("services.frigate must be an integer VMID")
-			  end
-		' "${config}")" || return 1
-		validate_vmid "${GUEST_CONFIG_FRIGATE_VMID}" || return 1
-		entries+=("frigate:${GUEST_CONFIG_FRIGATE_VMID}")
-	fi
-	GUEST_CONFIG_SERVICES="$(
-		IFS=,
-		echo "${entries[*]:-}"
-	)"
 
 	return 0
 }
@@ -136,7 +87,6 @@ guest_lxc_dry_run_notes() {
 # Profile secrets come from <profile>_provision_env in the profile module.
 guest_lxc_provision_env() {
 	local pubkey_b64
-	local profile_lib
 	local fn
 
 	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
@@ -148,13 +98,7 @@ guest_lxc_provision_env() {
 		"LXC_STATE_PATH=${LXC_STATE_PATH:-}"
 		"LXC_ROOTFS_GB=${LXC_ROOTFS_GB:-}"
 	)
-	profile_lib="${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
-	if [[ ! -f "${profile_lib}" ]]; then
-		echo "guest_lxc_provision_env:: missing ${profile_lib}" >&2
-		return 1
-	fi
-	# shellcheck disable=SC1090
-	source "${profile_lib}" || return 1
+	guest_lxc_source_profile "${LXC_PROFILE}" || return 1
 	fn="${LXC_PROFILE}_provision_env"
 	if ! declare -F "${fn}" >/dev/null 2>&1; then
 		echo "guest_lxc_provision_env:: missing ${fn}" >&2
@@ -166,10 +110,10 @@ guest_lxc_provision_env() {
 }
 
 # Append LXC remote provision modules to GUEST_PROVISION_FILES.
+# Bundles only the selected profile module plus shared provision scripts.
 guest_lxc_provision_files() {
 	GUEST_PROVISION_FILES+=(
-		"${REPO_ROOT}/scripts/guests/lxc/lmstudio.sh"
-		"${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
+		"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
 		"${REPO_ROOT}/scripts/guests/lxc/provision-preflight.sh"
 		"${REPO_ROOT}/scripts/guests/lxc/provision-guest.sh"
 		"${REPO_ROOT}/scripts/guests/lxc/provision.sh"

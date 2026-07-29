@@ -173,3 +173,9 @@ _assert_no_fake_call() {
 
 	return 0
 }
+
+_load_default_values() {
+	source "${REPO_ROOT}/config/defaults.sh"
+
+	return 0
+}

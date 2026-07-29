@@ -3,7 +3,7 @@
 # Service registry for install and compose.
 #
 
-source "${BASH_SOURCE%/*}/../../config/default-values.sh"
+source "${BASH_SOURCE%/*}/../../config/defaults.sh"
 
 SUPPORTED_INSTALL_SERVICES=(forgejo frigate)
 SERVICE_STAGING_DIR="${SERVICE_STAGING_DIR:-${DEFAULT_SERVICE_STAGING_DIR}}"

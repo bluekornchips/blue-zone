@@ -209,18 +209,34 @@ validate_bridge_name() {
 	return 0
 }
 
+# Accept an LXC profile when scripts/guests/lxc/<profile>.sh exists.
+#
+# Inputs:
+# - $1: profile name
+#
+# Reads environment:
+# - REPO_ROOT
+#
+# Returns:
+# - 0 when the name is valid and the profile module exists
+# - 1 otherwise
 validate_lxc_profile() {
 	local profile="$1"
 
-	case "${profile}" in
-	lmstudio | tailscale)
-		return 0
-		;;
-	*)
+	if [[ ! "${profile}" =~ ^[a-z][a-z0-9]*$ ]]; then
 		echo "validate_lxc_profile:: unsupported profile '${profile}'" >&2
 		return 1
-		;;
-	esac
+	fi
+	if [[ "${profile}" == provision* ]]; then
+		echo "validate_lxc_profile:: unsupported profile '${profile}'" >&2
+		return 1
+	fi
+	if [[ -z "${REPO_ROOT:-}" || ! -f "${REPO_ROOT}/scripts/guests/lxc/${profile}.sh" ]]; then
+		echo "validate_lxc_profile:: unsupported profile '${profile}'" >&2
+		return 1
+	fi
+
+	return 0
 }
 
 # Persistent LXC bind path must live under the guest-scoped state root.

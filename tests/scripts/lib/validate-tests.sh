@@ -88,7 +88,7 @@ setup() {
 	[[ "${status}" -eq 1 ]]
 }
 
-@test "validate_lxc_profile:: accepts lmstudio and tailscale only" {
+@test "validate_lxc_profile:: accepts modules on disk and rejects unknown names" {
 	run validate_lxc_profile "lmstudio"
 	[[ "${status}" -eq 0 ]]
 
@@ -96,6 +96,12 @@ setup() {
 	[[ "${status}" -eq 0 ]]
 
 	run validate_lxc_profile "frigate"
+	[[ "${status}" -eq 1 ]]
+
+	run validate_lxc_profile "provision"
+	[[ "${status}" -eq 1 ]]
+
+	run validate_lxc_profile "provision-guest"
 	[[ "${status}" -eq 1 ]]
 }
 

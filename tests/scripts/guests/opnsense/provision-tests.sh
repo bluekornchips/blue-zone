@@ -60,6 +60,7 @@ EOF
 }
 
 _run_provision() {
+	_load_default_values
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
 		FAKE_ROOT="${FAKE_ROOT}" \
@@ -76,7 +77,7 @@ _run_provision() {
 		QM_FAIL_TAGS="${QM_FAIL_TAGS:-}" \
 		QM_STATE="${QM_STATE:-}" \
 		bash <(cat \
-			"${REPO_ROOT}/config/default-values.sh" \
+			"${DEFAULT_VALUES_FILES[@]}" \
 			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
 			"${PROVISION_DIR}/provision-preflight.sh" \
 			"${PROVISION_DIR}/provision-guest.sh" \

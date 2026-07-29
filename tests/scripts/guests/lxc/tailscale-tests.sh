@@ -14,7 +14,7 @@ setup_file() {
 
 setup() {
 	_setup_fake_root
-	source "${REPO_ROOT}/config/default-values.sh"
+	source "${REPO_ROOT}/config/defaults.sh"
 	source "${REPO_ROOT}/scripts/lib/config.sh"
 	source "${REPO_ROOT}/scripts/lib/transport.sh"
 	source "${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
