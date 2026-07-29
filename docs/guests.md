@@ -15,6 +15,7 @@ labels only.
 | Debian services | [examples/guests/debian](../examples/guests/debian)       | 100         |
 | Tailscale LXC   | [examples/guests/tailscale](../examples/guests/tailscale) | 101         |
 | LM Studio LXC   | [examples/guests/lmstudio](../examples/guests/lmstudio)   | 102         |
+| Syncthing LXC   | [examples/guests/syncthing](../examples/guests/syncthing) | 103         |
 | OPNsense        | [examples/guests/opnsense](../examples/guests/opnsense)   | 200         |
 
 ## Guides
@@ -22,6 +23,7 @@ labels only.
 - [Debian services and Frigate](guests/debian.md)
 - [Tailscale exit node and LAN routes](guests/tailscale.md)
 - [LM Studio with shared NVIDIA GPU](guests/lmstudio.md)
+- [Syncthing sync hub](guests/syncthing.md)
 - [OPNsense rebuildable router](guests/opnsense.md)
 
 ## Day-to-day LXC power control

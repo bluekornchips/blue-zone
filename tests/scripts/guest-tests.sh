@@ -300,6 +300,23 @@ EOF
 	[[ "${output}" == *"persistent state /var/lib/blue-zone/guests/102/lmstudio"* ]]
 }
 
+@test "run_guest:: dry-run reports syncthing profile and bind state" {
+	DRY_RUN="true"
+	GUEST_TYPE="lxc"
+	LXC_PROFILE="syncthing"
+	LXC_BRIDGE="vmbr0"
+	LXC_STATE_PATH="/var/lib/blue-zone/guests/103/syncthing"
+	LXC_OSTEMPLATE="local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	LXC_ROOTFS_GB="4"
+	export DRY_RUN GUEST_TYPE LXC_PROFILE LXC_BRIDGE LXC_STATE_PATH
+	export LXC_OSTEMPLATE LXC_ROOTFS_GB
+
+	run run_guest
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"profile syncthing"* ]]
+	[[ "${output}" == *"persistent state /var/lib/blue-zone/guests/103/syncthing"* ]]
+}
+
 @test "run_guest:: dry-run reports OPNsense config restore" {
 	DRY_RUN="true"
 	GUEST_TYPE="opnsense"

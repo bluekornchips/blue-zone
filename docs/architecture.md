@@ -110,13 +110,16 @@ Durable state lives only on a host bind mount under
 
 - LM Studio mounts to `/root/.lmstudio`
 - Tailscale mounts to `/var/lib/tailscale`
+- Syncthing mounts to `/var/lib/syncthing`
 
 Preflight validates profile, bridge, ostemplate, rootfs size, static network,
 state path prefix, and required host devices. LM Studio requires an active host
 NVIDIA driver and discovered `/dev/nvidia*` nodes. The API binds `0.0.0.0:1234`
 so allowlisted LAN clients can reach the CT; operators must firewall that port
 because headless llmster has no server-side API auth yet. Tailscale
-requires `/dev/net/tun` and a real `TS_AUTHKEY`. Provision refuses unmanaged CTs
+requires `/dev/net/tun` and a real `TS_AUTHKEY`. Syncthing requires a real
+`SYNCTHING_GUI_PASSWORD` and enables the web GUI on `0.0.0.0:8384` with that
+admin password; folders stay Syncthing defaults. Provision refuses unmanaged CTs
 and configuration drift. `--force` destroys only the managed CT root and never
 deletes the bind path. Destroy refuses privileged CTs.
 
@@ -202,7 +205,8 @@ Providers:
 - `paths` for Debian and LXC guests. Remote and local sources are contained in
   separate trees. LM Studio model blobs stay on the host bind mount and are
   omitted from default backups. Tailscale state under `/var/lib/tailscale` may
-  be listed when the operator wants node identity covered.
+  be listed when the operator wants node identity covered. Syncthing home under
+  `/var/lib/syncthing` is listed in the profile example backup paths.
 - `opnsense` downloads `config.xml` through the read-only backup API, validates
   OPNsense XML, encrypts with age, records checksum metadata, copies the
   encrypted file into `guests/<vmid>/opnsense/` for rebuild, and retains 20

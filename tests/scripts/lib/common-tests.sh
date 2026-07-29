@@ -140,6 +140,34 @@ EOF
 	[[ "${GUEST_USER}" == "root" ]]
 }
 
+@test "load_guest_config:: loads lxc syncthing profile defaults" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "syncthing",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.53/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/syncthing"
+	# shellcheck disable=SC2031
+	printf 'SYNCTHING_GUI_PASSWORD=secret\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/syncthing/secrets.env"
+
+	load_guest_config 100
+	[[ "${GUEST_TYPE}" == "lxc" ]]
+	[[ "${LXC_PROFILE}" == "syncthing" ]]
+	[[ "${MEMORY_MB}" == "512" ]]
+	[[ "${CORES}" == "1" ]]
+	[[ "${LXC_ROOTFS_GB}" == "4" ]]
+	[[ "${LXC_STATE_PATH}" == "/var/lib/blue-zone/guests/100/syncthing" ]]
+	[[ "${SYNCTHING_GUI_PASSWORD}" == "secret" ]]
+}
+
 @test "load_guest_config:: ignores unknown LXC fields" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {

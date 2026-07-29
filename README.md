@@ -9,6 +9,7 @@ Supported guest profiles:
 - Debian service guest, example VMID 100
 - Unprivileged Tailscale LXC exit node and LAN subnet router, example VMID 101
 - Unprivileged NVIDIA LM Studio LXC, example VMID 102
+- Unprivileged Syncthing LXC sync hub, example VMID 103
 - Rebuildable OPNsense router from a golden template, example VMID 200
 
 Operator walkthroughs for those profiles live in
@@ -82,16 +83,19 @@ mkdir -p "${home}/proxmox" \
   "${home}/guests/100" \
   "${home}/guests/101" \
   "${home}/guests/102" \
+  "${home}/guests/103" \
   "${home}/guests/200"
 cp -a examples/proxmox/. "${home}/proxmox/"
 cp -a examples/guests/debian/. "${home}/guests/100/"
 cp -a examples/guests/tailscale/. "${home}/guests/101/"
 cp -a examples/guests/lmstudio/. "${home}/guests/102/"
+cp -a examples/guests/syncthing/. "${home}/guests/103/"
 cp -a examples/guests/opnsense/. "${home}/guests/200/"
 chmod 0600 \
   "${home}/proxmox/secrets.env" \
   "${home}/guests/100/frigate/secrets.env" \
   "${home}/guests/101/tailscale/secrets.env" \
+  "${home}/guests/103/syncthing/secrets.env" \
   "${home}/guests/200/secrets.env" \
   "${home}/guests/200/opnsense/secrets.env"
 ```
@@ -137,6 +141,11 @@ Host lmstudio-node
   User root
   IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
 
+Host syncthing-node
+  HostName 203.0.113.53
+  User root
+  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
+
 Host router-node
   HostName 203.0.113.1
   User root
@@ -157,6 +166,7 @@ Start with dry runs:
 ./scripts/bin/blue-zone.sh guest 100 --dry-run
 ./scripts/bin/blue-zone.sh guest 101 --dry-run
 ./scripts/bin/blue-zone.sh guest 102 --dry-run
+./scripts/bin/blue-zone.sh guest 103 --dry-run
 ./scripts/bin/blue-zone.sh guest 200 --dry-run
 ./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --dry-run
 ./scripts/bin/blue-zone.sh backup 100 --dry-run
@@ -237,8 +247,8 @@ export SHODAN_API_KEY='your-key'
 
 ## Guest profiles
 
-Profile setup for Debian services, Tailscale LXC, LM Studio LXC, OPNsense,
-Compose Make targets, and day-to-day `pct` power control is in
+Profile setup for Debian services, Tailscale LXC, LM Studio LXC, Syncthing LXC,
+OPNsense, Compose Make targets, and day-to-day `pct` power control is in
 [docs/guests.md](docs/guests.md).
 
 ## Verification

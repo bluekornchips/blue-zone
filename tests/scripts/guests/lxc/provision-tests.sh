@@ -34,6 +34,8 @@ setup() {
 	export LXC_PROFILE LXC_BRIDGE LXC_OSTEMPLATE LXC_STATE_PATH LXC_ROOTFS_GB
 	export LXC_STATE_ROOT
 	export TS_AUTHKEY TS_EXTRA_ARGS
+	SYNCTHING_GUI_PASSWORD="test-gui-password"
+	export SYNCTHING_GUI_PASSWORD
 	: >"${HOST_DEV_ROOT}/dev/net/tun"
 	_install_pct
 	_install_nvidia_smi
@@ -165,6 +167,7 @@ _run_provision() {
 		LXC_STATE_ROOT="${LXC_STATE_ROOT}" \
 		TS_AUTHKEY="${TS_AUTHKEY}" \
 		TS_EXTRA_ARGS="${TS_EXTRA_ARGS}" \
+		SYNCTHING_GUI_PASSWORD="${SYNCTHING_GUI_PASSWORD:-}" \
 		PCT_QUERY_ERROR_ID="${PCT_QUERY_ERROR_ID:-}" \
 		PCT_EXEC_FAIL_MATCH="${PCT_EXEC_FAIL_MATCH:-}" \
 		PCT_FAIL_START="${PCT_FAIL_START:-}" \
@@ -440,4 +443,63 @@ EOF
 	_run_provision
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"TS_AUTHKEY is required"* ]]
+}
+
+@test "provision.sh:: creates syncthing CT with data bind mount" {
+	LXC_PROFILE="syncthing"
+	LXC_STATE_PATH="${STATE_ROOT}/103/syncthing"
+	MEMORY_MB=512
+	CORES=1
+	LXC_ROOTFS_GB=4
+	STATIC_IP="203.0.113.53/24"
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES LXC_ROOTFS_GB STATIC_IP
+
+	_run_provision 103
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "pct <create> <103>"
+	_assert_fake_call "pct <set> <103> <--tags> <blue-zone>"
+	grep -Fq -- "mp0: ${LXC_STATE_PATH},mp=/var/lib/syncthing" "${CONF_DIR}/103.config"
+	grep -Fq -- "unprivileged: 1" "${CONF_DIR}/103.config"
+	[[ -d "${LXC_STATE_PATH}" ]]
+	_assert_fake_call "chown <--no-dereference> <100000:100000> <${LXC_STATE_PATH}>"
+	[[ "${output}" == *"GUEST_IP=203.0.113.53"* ]]
+}
+
+@test "provision.sh:: rejects missing SYNCTHING_GUI_PASSWORD for syncthing" {
+	LXC_PROFILE="syncthing"
+	LXC_STATE_PATH="${STATE_ROOT}/103/syncthing"
+	MEMORY_MB=512
+	CORES=1
+	STATIC_IP="203.0.113.53/24"
+	SYNCTHING_GUI_PASSWORD="CHANGEME"
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP SYNCTHING_GUI_PASSWORD
+
+	_run_provision 103
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"SYNCTHING_GUI_PASSWORD is required"* ]]
+}
+
+@test "provision.sh:: existing unhealthy syncthing CT requests force rebuild" {
+	LXC_PROFILE="syncthing"
+	LXC_STATE_PATH="${STATE_ROOT}/103/syncthing"
+	MEMORY_MB=512
+	CORES=1
+	STATIC_IP="203.0.113.53/24"
+	PCT_EXEC_FAIL_MATCH="systemctl is-active"
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP PCT_EXEC_FAIL_MATCH
+	cat >"${CONF_DIR}/103.config" <<EOF
+hostname: test-guest
+tags: blue-zone
+memory: ${MEMORY_MB}
+cores: ${CORES}
+unprivileged: 1
+onboot: 1
+net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
+mp0: ${LXC_STATE_PATH},mp=/var/lib/syncthing
+EOF
+
+	_run_provision 103
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"rebuild it with --force"* ]]
+	_assert_no_fake_call "pct <create>"
 }

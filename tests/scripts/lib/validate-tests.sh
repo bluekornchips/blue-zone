@@ -95,6 +95,9 @@ setup() {
 	run validate_lxc_profile "tailscale"
 	[[ "${status}" -eq 0 ]]
 
+	run validate_lxc_profile "syncthing"
+	[[ "${status}" -eq 0 ]]
+
 	run validate_lxc_profile "frigate"
 	[[ "${status}" -eq 1 ]]
 
