@@ -12,6 +12,31 @@ The CT root is disposable. Syncthing home lives on the host bind mount at
 `/var/lib/blue-zone/guests/<vmid>/syncthing`, mounted to `/var/lib/syncthing`
 inside the CT. Device ID and the default folder survive `--force`.
 
+Keep Syncthing folder paths under `/var/lib/syncthing` so synced files stay on
+that bind. Paths outside the bind land on the disposable CT rootfs instead.
+
+## Host storage for the bind
+
+`config.json` only names `state_path`. It does not attach a block device. By
+default that host directory lives on the Proxmox root filesystem, so a large or
+hostile sync can fill the node. Put a sized volume under `state_path` before
+provision, then persist it in `/etc/fstab`.
+
+Example on the Proxmox node after creating and formatting a dedicated partition:
+
+```bash
+vmid=103
+state="/var/lib/blue-zone/guests/${vmid}/syncthing"
+mkdir -p "${state}"
+# UUID from blkid /dev/sdXN after mkfs.ext4
+echo "UUID=<uuid> ${state} ext4 defaults,nofail 0 2" >>/etc/fstab
+mount "${state}"
+chown -h 100000:100000 "${state}"
+chmod 0750 "${state}"
+```
+
+`rootfs_gb` only sizes the disposable CT root. Note: It does not cap sync data. I should look into making this more robust but we ball.
+
 Set `type` to `lxc` and `profile` to `syncthing` in `config.json`. Put
 `SYNCTHING_GUI_PASSWORD` in `guests/<vmid>/syncthing/secrets.env`.
 

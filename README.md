@@ -72,7 +72,7 @@ when updating an existing home tree.
 Tracked examples are named by profile under `examples/guests/`. Sample
 VMIDs and copy steps for each profile are in [docs/guests.md](docs/guests.md).
 
-Set `BLUE_ZONE_HOME` to replace `~/.blue-zone`.
+Set `BLUE_ZONE_HOME` to replace `~/.blue-zone`. Use an absolute path.
 
 Create config from the public example tree. Copy each profile into the VMID
 directory you use on Proxmox:

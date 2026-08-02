@@ -119,9 +119,12 @@ so allowlisted LAN clients can reach the CT; operators must firewall that port
 because headless llmster has no server-side API auth yet. Tailscale
 requires `/dev/net/tun` and a real `TS_AUTHKEY`. Syncthing requires a real
 `SYNCTHING_GUI_PASSWORD` and enables the web GUI on `0.0.0.0:8384` with that
-admin password; folders stay Syncthing defaults. Provision refuses unmanaged CTs
-and configuration drift. `--force` destroys only the managed CT root and never
-deletes the bind path. Destroy refuses privileged CTs.
+admin password; folders stay Syncthing defaults. Syncthing sync data fills the
+host filesystem under `state_path`, so operators should mount a sized volume
+there before large peers join. See [docs/guests/syncthing.md](guests/syncthing.md).
+Provision refuses unmanaged CTs and configuration drift. `--force` destroys only
+the managed CT root and never deletes the bind path. Destroy refuses privileged
+CTs.
 
 When a managed CT already exists and matches desired config, provision starts
 it only and skips profile bootstrap. Profile bootstrap runs on create. Use

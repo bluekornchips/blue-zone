@@ -8,11 +8,11 @@
 SYNCTHING_GUI_PASSWORD="${SYNCTHING_GUI_PASSWORD:-}"
 APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-${DEFAULT_APT_KEYRINGS_DIR}}"
 APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
+APT_PREFERENCES_DIR="${APT_PREFERENCES_DIR:-${DEFAULT_SYNCTHING_APT_PREFERENCES_DIR}}"
 SYNCTHING_HOME="${SYNCTHING_HOME:-/var/lib/syncthing}"
 SYNCTHING_GUI_ADDRESS="${SYNCTHING_GUI_ADDRESS:-${DEFAULT_SYNCTHING_GUI_ADDRESS}}"
 SYNCTHING_GUI_USER="${SYNCTHING_GUI_USER:-${DEFAULT_SYNCTHING_GUI_USER}}"
 SYNCTHING_SYSTEMD_DIR="${SYNCTHING_SYSTEMD_DIR:-/etc/systemd/system}"
-APT_PREFERENCES_DIR="${APT_PREFERENCES_DIR:-/etc/apt/preferences.d}"
 
 # Set workstation parse defaults for memory, cores, and rootfs.
 syncthing_resource_defaults() {
@@ -97,21 +97,27 @@ validate_syncthing_install_inputs() {
 # - 0 on success
 # - 1 on failure
 install_syncthing_apt_guest() {
+	# Defaults live here too: bootstrap runs this via declare -f inside the CT,
+	# so file-level APT_* assignments on the node are not present.
+	local keyrings_dir="${APT_KEYRINGS_DIR:-/etc/apt/keyrings}"
+	local sources_dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+	local preferences_dir="${APT_PREFERENCES_DIR:-/etc/apt/preferences.d}"
+
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq || return 1
 	apt-get install -y -qq curl ca-certificates || return 1
-	install -m 0755 -d "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}" || return 1
+	install -m 0755 -d "${keyrings_dir}" "${sources_dir}" || return 1
 	local key_temp
-	key_temp="$(mktemp "${APT_KEYRINGS_DIR}/syncthing.gpg.XXXXXX")" || return 1
+	key_temp="$(mktemp "${keyrings_dir}/syncthing.gpg.XXXXXX")" || return 1
 	curl -fsSL -o "${key_temp}" https://syncthing.net/release-key.gpg || return 1
 	chmod 0644 "${key_temp}" || return 1
-	mv "${key_temp}" "${APT_KEYRINGS_DIR}/syncthing-archive-keyring.gpg" || return 1
-	cat >"${APT_SOURCES_DIR}/syncthing.list" <<SRC
-deb [signed-by=${APT_KEYRINGS_DIR}/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2
+	mv "${key_temp}" "${keyrings_dir}/syncthing-archive-keyring.gpg" || return 1
+	cat >"${sources_dir}/syncthing.list" <<SRC
+deb [signed-by=${keyrings_dir}/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2
 SRC
-	mkdir -p "${APT_PREFERENCES_DIR}" || return 1
+	mkdir -p "${preferences_dir}" || return 1
 	printf 'Package: *\nPin: origin apt.syncthing.net\nPin-Priority: 990\n' \
-		>"${APT_PREFERENCES_DIR}/syncthing.pref" || return 1
+		>"${preferences_dir}/syncthing.pref" || return 1
 	apt-get update -qq || return 1
 	apt-get install -y -qq syncthing || return 1
 
@@ -155,7 +161,37 @@ EOF
 	return 0
 }
 
+# Patch the GUI listen address in config.xml without a running daemon.
+#
+# Inputs:
+# - $1: path to config.xml
+# - $2: listen address, for example 0.0.0.0:8384
+#
+# Returns:
+# - 0 when the address element is set
+# - 1 when the file has no address element or sed fails
+set_syncthing_gui_address() {
+	local config_xml="$1"
+	local address="$2"
+
+	if grep -Fq -- "<address>${address}</address>" "${config_xml}"; then
+		return 0
+	fi
+	if ! grep -Eq -- '<address>[^<]+</address>' "${config_xml}"; then
+		echo "set_syncthing_gui_address:: missing GUI address element" >&2
+		return 1
+	fi
+	sed -i "s|<address>[^<]*</address>|<address>${address}</address>|" \
+		"${config_xml}" || return 1
+
+	return 0
+}
+
 # Ensure Syncthing home exists and GUI is enabled with admin password.
+#
+# Syncthing 2 `cli config` talks to a live REST API. Provision configures the
+# layout offline with `generate` for auth and a direct address patch, then the
+# service starts with the finished config.
 #
 # Inputs:
 # - $1: Syncthing home directory
@@ -171,17 +207,12 @@ configure_syncthing_gui_guest() {
 	local config_xml="${home_dir}/config.xml"
 
 	mkdir -p "${home_dir}" || return 1
-	if [[ ! -f "${config_xml}" ]]; then
-		syncthing generate --home="${home_dir}" \
-			--gui-user="${SYNCTHING_GUI_USER}" \
-			--gui-password="${SYNCTHING_GUI_PASSWORD}" || return 1
-	fi
-	syncthing cli --home="${home_dir}" config gui address set \
-		"${SYNCTHING_GUI_ADDRESS}" || return 1
-	syncthing cli --home="${home_dir}" config gui user set \
-		"${SYNCTHING_GUI_USER}" || return 1
-	syncthing cli --home="${home_dir}" config gui password set \
-		"${SYNCTHING_GUI_PASSWORD}" || return 1
+	# generate creates a fresh config, or updates GUI auth on an existing one.
+	syncthing generate --home="${home_dir}" \
+		--gui-user="${SYNCTHING_GUI_USER}" \
+		--gui-password="${SYNCTHING_GUI_PASSWORD}" || return 1
+	set_syncthing_gui_address "${config_xml}" "${SYNCTHING_GUI_ADDRESS}" ||
+		return 1
 	if ! grep -Fq -- "<address>${SYNCTHING_GUI_ADDRESS}</address>" "${config_xml}"; then
 		echo "configure_syncthing_gui_guest:: GUI address was not applied" >&2
 		return 1
@@ -212,15 +243,16 @@ configure_syncthing_gui_guest() {
 syncthing_device_id() {
 	local home_dir="$1"
 
-	syncthing --home="${home_dir}" --device-id || return 1
+	syncthing device-id --home="${home_dir}" || return 1
 
 	return 0
 }
 
 # Install Syncthing, configure remote GUI auth, and start the service.
 install_syncthing_guest() {
-	local home_dir="${SYNCTHING_HOME}"
-	local systemd_dir="${SYNCTHING_SYSTEMD_DIR}"
+	# Defaults live here too: bootstrap runs this via declare -f inside the CT.
+	local home_dir="${SYNCTHING_HOME:-/var/lib/syncthing}"
+	local systemd_dir="${SYNCTHING_SYSTEMD_DIR:-/etc/systemd/system}"
 
 	validate_syncthing_install_inputs || return 1
 	install_syncthing_apt_guest || return 1
@@ -279,17 +311,21 @@ syncthing_bootstrap() {
 		SYNCTHING_GUI_PASSWORD="${SYNCTHING_GUI_PASSWORD}" \
 		SYNCTHING_GUI_ADDRESS="${DEFAULT_SYNCTHING_GUI_ADDRESS}" \
 		SYNCTHING_GUI_USER="${DEFAULT_SYNCTHING_GUI_USER}" \
+		SYNCTHING_HOME=/var/lib/syncthing \
+		SYNCTHING_SYSTEMD_DIR=/etc/systemd/system \
 		APT_KEYRINGS_DIR="${DEFAULT_APT_KEYRINGS_DIR}" \
 		APT_SOURCES_DIR="${DEFAULT_APT_SOURCES_DIR}" \
+		APT_PREFERENCES_DIR="${DEFAULT_SYNCTHING_APT_PREFERENCES_DIR}" \
 		bash -c "$(declare -f \
 			validate_syncthing_install_inputs \
 			install_syncthing_apt_guest \
 			write_syncthing_systemd_unit \
+			set_syncthing_gui_address \
 			configure_syncthing_gui_guest \
 			install_syncthing_guest); install_syncthing_guest" ||
 		return 1
 	verify_syncthing || return 1
-	device_id="$(pct exec "${VMID}" -- syncthing --home=/var/lib/syncthing --device-id)" ||
+	device_id="$(pct exec "${VMID}" -- syncthing device-id --home=/var/lib/syncthing)" ||
 		return 1
 	echo "syncthing_bootstrap:: device ID ${device_id}"
 
