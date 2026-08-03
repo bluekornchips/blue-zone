@@ -76,7 +76,60 @@ EOF
 	[[ "${output}" == *"<-s>"* ]]
 }
 
-@test "ensure_ssh_key:: reuses an existing managed key pair" {
+@test "ensure_guest_ssh_host:: writes a Host block that require_ssh_config_host accepts" {
+	run ensure_guest_ssh_host auto-guest 203.0.113.80
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
+	grep -q '# BEGIN blue-zone guest auto-guest' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -q 'HostName 203.0.113.80' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -q "IdentityFile ${SSH_KEYS_DIR}/blue-zone_ed25519" "${BLUE_ZONE_SSH_CONFIG}"
+
+	run require_ssh_config_host auto-guest
+	[[ "${status}" -eq 0 ]]
+}
+
+@test "ensure_guest_ssh_host:: updates HostName in place and leaves other hosts alone" {
+	cat >"${BLUE_ZONE_SSH_CONFIG}" <<EOF
+Host keep-me
+  HostName 203.0.113.99
+  User root
+
+# BEGIN blue-zone guest auto-guest
+Host auto-guest
+  HostName 203.0.113.80
+  User root
+  IdentityFile ${SSH_KEYS_DIR}/blue-zone_ed25519
+# END blue-zone guest auto-guest
+EOF
+
+	run ensure_guest_ssh_host auto-guest 203.0.113.81
+	[[ "${status}" -eq 0 ]]
+	grep -q 'Host keep-me' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -q 'HostName 203.0.113.99' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -q 'HostName 203.0.113.81' "${BLUE_ZONE_SSH_CONFIG}"
+	! grep -q 'HostName 203.0.113.80' "${BLUE_ZONE_SSH_CONFIG}"
+	[[ "$(grep -c '# BEGIN blue-zone guest auto-guest' "${BLUE_ZONE_SSH_CONFIG}")" -eq 1 ]]
+
+	run require_ssh_config_host auto-guest
+	[[ "${status}" -eq 0 ]]
+	[[ "$(ssh_config_hostname auto-guest)" == "203.0.113.81" ]]
+}
+
+@test "ensure_guest_ssh_host:: hand-written Host earlier in the file still wins" {
+	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+Host auto-guest
+  HostName 203.0.113.60
+  User root
+EOF
+
+	run ensure_guest_ssh_host auto-guest 203.0.113.70
+	[[ "${status}" -eq 0 ]]
+	grep -q '# BEGIN blue-zone guest auto-guest' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -q 'HostName 203.0.113.70' "${BLUE_ZONE_SSH_CONFIG}"
+	[[ "$(ssh_config_hostname auto-guest)" == "203.0.113.60" ]]
+}
+
+@test "ensure_ssh_key:: reuses an existing shared lab key pair" {
 	run ensure_ssh_key
 	[[ "${status}" -eq 0 ]]
 	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
@@ -106,7 +159,7 @@ EOF
 	[[ "$(stat -c '%a' "${SSH_KEYS_DIR}")" == "700" ]]
 }
 
-@test "guest_ssh_pubkey_base64:: encodes the managed public key" {
+@test "guest_ssh_pubkey_base64:: encodes the shared lab public key" {
 	run guest_ssh_pubkey_base64
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == "$(base64 <"${SSH_KEYS_DIR}/blue-zone_ed25519.pub" | tr -d '\n')" ]]

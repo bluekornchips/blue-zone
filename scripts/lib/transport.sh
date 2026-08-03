@@ -3,7 +3,10 @@
 # SSH and rsync transport helpers.
 #
 
-# Resolve the managed guest SSH key directory.
+# Resolve the shared lab SSH key directory.
+#
+# One key pair under <blue-zone home>/ssh/ is reused for every Debian VM and
+# LXC guest. SSH_KEYS_DIR overrides the directory for tests.
 #
 # Outputs:
 # - absolute directory path on stdout
@@ -11,9 +14,6 @@
 # Returns:
 # - 0 when a path is resolved
 # - 1 when HOME is missing or the path is invalid
-# Shared managed guest keys live under <blue-zone home>/ssh/.
-# Put a key under guests/<vmid>/ssh/ only when that key is for one guest, then
-# point OpenSSH IdentityFile there or set SSH_KEYS_DIR for that run.
 blue_zone_ssh_keys_home() {
 	local keys_dir
 	local home
@@ -30,6 +30,7 @@ blue_zone_ssh_keys_home() {
 	return 0
 }
 
+# Path to the shared lab private key used for all guests.
 ssh_key_path() {
 	local keys_dir
 
@@ -90,6 +91,130 @@ require_ssh_config_host() {
 	return 0
 }
 
+# Resolve the OpenSSH config file blue-zone reads and updates.
+#
+# Outputs:
+# - absolute or configured path on stdout
+#
+# Returns:
+# - 0 when a path is printed
+active_ssh_config_path() {
+	printf '%s\n' "${BLUE_ZONE_SSH_CONFIG:-${HOME}/.ssh/config}"
+
+	return 0
+}
+
+# Create the SSH config file and its parent directory when missing.
+#
+# Inputs:
+# - $1: path to an OpenSSH config file
+#
+# Returns:
+# - 0 when the file exists and is mode 0600
+# - 1 when mkdir or create fails
+ensure_ssh_config_file() {
+	local config_path="$1"
+	local dir="${config_path%/*}"
+
+	if [[ -n "${dir}" && "${dir}" != "${config_path}" && ! -d "${dir}" ]]; then
+		mkdir -p "${dir}" || return 1
+		chmod 0700 "${dir}" || return 1
+	fi
+	if [[ ! -f "${config_path}" ]]; then
+		if ! : >"${config_path}"; then
+			echo "ensure_ssh_config_file:: failed to create ${config_path}" >&2
+			return 1
+		fi
+	fi
+	chmod 0600 "${config_path}" || return 1
+
+	return 0
+}
+
+# Ensure a marked OpenSSH Host block exists for a guest alias.
+#
+# Inputs:
+# - $1: OpenSSH Host alias
+# - $2: IPv4 address for HostName
+#
+# Side Effects:
+# - May create the shared lab key via ensure_ssh_key
+# - Creates or updates a marked Host block in the active SSH config file
+# - Sets IdentityFile to the shared lab key for every guest alias
+#
+# Returns:
+# - 0 when the block is present with the desired values
+# - 1 on validation or write failure
+ensure_guest_ssh_host() {
+	local alias="$1"
+	local ipv4="$2"
+
+	validate_ssh_alias "${alias}" || return 1
+	validate_ipv4 "${ipv4}" || return 1
+	ensure_ssh_key || return 1
+
+	local key_path
+	key_path="$(ssh_key_path)" || return 1
+	local config_path
+	config_path="$(active_ssh_config_path)" || return 1
+	ensure_ssh_config_file "${config_path}" || return 1
+
+	local begin_marker="# BEGIN blue-zone guest ${alias}"
+	local end_marker="# END blue-zone guest ${alias}"
+	local desired
+	desired="$(
+		cat <<EOF
+${begin_marker}
+Host ${alias}
+  HostName ${ipv4}
+  User root
+  IdentityFile ${key_path}
+${end_marker}
+EOF
+	)"
+	local current
+	current="$(
+		awk -v begin="${begin_marker}" -v end="${end_marker}" '
+			$0 == begin { capturing = 1 }
+			capturing { print }
+			$0 == end { capturing = 0 }
+		' "${config_path}"
+	)"
+	if [[ "${current}" == "${desired}" ]]; then
+		return 0
+	fi
+
+	local temp
+	temp="$(mktemp "${TMPDIR:-/tmp}/blue-zone-ssh-config.XXXXXX")" || return 1
+	if ! chmod 0600 "${temp}"; then
+		rm -f "${temp}"
+		return 1
+	fi
+
+	# Keep unrelated Host blocks, drop any prior managed block for this alias,
+	# then append the desired block once.
+	if ! awk -v begin="${begin_marker}" -v end="${end_marker}" \
+		-v block="${desired}" '
+		$0 == begin { skipping = 1; next }
+		$0 == end { skipping = 0; next }
+		!skipping { print }
+		END { print block }
+	' "${config_path}" >"${temp}"; then
+		rm -f "${temp}"
+		echo "ensure_guest_ssh_host:: failed to rewrite ${config_path}" >&2
+		return 1
+	fi
+
+	if ! mv "${temp}" "${config_path}"; then
+		rm -f "${temp}"
+		echo "ensure_guest_ssh_host:: failed to write ${config_path}" >&2
+		return 1
+	fi
+	chmod 0600 "${config_path}" || return 1
+
+	return 0
+}
+
 base64_encode_file() {
 	local file="$1"
 
@@ -102,7 +227,7 @@ base64_encode_file() {
 	return $?
 }
 
-# Create the managed guest ed25519 key when missing.
+# Create the shared lab ed25519 key when missing.
 #
 # Side Effects:
 # - May run ssh-keygen under blue_zone_ssh_keys_home
@@ -134,7 +259,7 @@ ensure_ssh_key() {
 	return 0
 }
 
-# Base64-encode the managed guest public key for remote provision.
+# Base64-encode the shared lab public key for remote provision.
 #
 # Outputs:
 # - single-line base64 on stdout
@@ -179,20 +304,20 @@ remote_shell_cmd() {
 	return 0
 }
 
-# Build GUEST_SSH_ARGS for BatchMode key auth.
+# Build GUEST_SSH_ARGS for BatchMode auth with the shared lab key.
 #
 # Reads environment:
 # - BLUE_ZONE_SSH_CONFIG
 #
 # Returns:
 # - 0 when args are ready
-# - 1 when the managed key is missing
+# - 1 when the shared key is missing
 build_guest_ssh_args() {
 	local key_path
 
 	key_path="$(ssh_key_path)" || return 1
 	if [[ ! -f "${key_path}" ]]; then
-		echo "build_guest_ssh_args:: SSH key missing at ${key_path}" >&2
+		echo "build_guest_ssh_args:: shared SSH key missing at ${key_path}" >&2
 		return 1
 	fi
 	GUEST_SSH_ARGS=(

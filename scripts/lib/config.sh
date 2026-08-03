@@ -222,8 +222,6 @@ load_guest_config() {
 		return 1
 	fi
 	validate_provisioner_type "${guest_type}" || return 1
-	require_ssh_config_host "${pve_host}" || return 1
-	require_ssh_config_host "${name}" || return 1
 	validate_storage_name "${storage}" || return 1
 
 	if [[ (-n "${static_ip}" && -z "${gateway}") || (-z "${static_ip}" && -n "${gateway}") ]]; then
@@ -234,6 +232,13 @@ load_guest_config() {
 		validate_cidr "${static_ip}" || return 1
 		validate_ipv4 "${gateway}" || return 1
 	fi
+
+	ensure_ssh_key || return 1
+	require_ssh_config_host "${pve_host}" || return 1
+	if [[ -n "${static_ip}" ]]; then
+		ensure_guest_ssh_host "${name}" "${static_ip%%/*}" || return 1
+	fi
+	require_ssh_config_host "${name}" || return 1
 
 	GUEST_TYPE="${guest_type}"
 	GUEST_CONFIG_VMID="${vmid}"

@@ -146,26 +146,24 @@ wait_cloud_init() {
 	return 0
 }
 
-# Print the SSH command that uses the managed guest key.
-# An OpenSSH Host block with a different IdentityFile will fail even though
-# provision succeeded, so state the key this run authorized.
+# Print how to connect with the shared lab key.
 #
 # Reads environment:
 # - GUEST_USER, GUEST_NAME
 #
 # Returns:
 # - 0 when the hint prints
-# - 1 when the managed key path cannot be resolved
+# - 1 when the shared key path cannot be resolved
 guest_ssh_hint() {
 	local key_path
 
 	key_path="$(ssh_key_path)" || return 1
-	echo "run_guest:: connect with ssh -i ${key_path} ${GUEST_USER}@${GUEST_NAME}"
+	echo "run_guest:: connect with ssh ${GUEST_NAME} or ssh -i ${key_path} ${GUEST_USER}@${GUEST_NAME}"
 
 	return 0
 }
 
-# Reset stale known_hosts, wait for SSH, then print the managed-key connect hint.
+# Reset stale known_hosts, wait for SSH, then print the shared-key connect hint.
 #
 # Inputs:
 # - $1: OpenSSH Host alias for the guest

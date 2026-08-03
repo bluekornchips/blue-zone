@@ -43,10 +43,13 @@ Compose on the guest. LXC profiles use unprivileged Debian containers. OPNsense
 uses a separate FreeBSD lifecycle.
 
 `pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
-Each alias must set `HostName` in SSH config. The Proxmox alias must connect as
-`root` with an SSH key and `BatchMode`. Linux guests connect as `root` with the
-managed key at `~/.blue-zone/ssh/blue-zone_ed25519`. Set `IdentityFile` in SSH
-config when you use a non-default key path.
+Define the Proxmox alias in SSH config with `HostName` set; it must connect as
+`root` with an SSH key and `BatchMode`. One shared lab key at
+`~/.blue-zone/ssh/blue-zone_ed25519` is created when missing and reused for
+every Debian VM and LXC guest. When guest `config.json` sets `ip`, blue-zone
+writes a marked guest `Host` block into `${BLUE_ZONE_SSH_CONFIG:-~/.ssh/config}`
+with that same `IdentityFile`. Guests without `ip` still need a hand-written
+guest `Host` block that points at the shared key.
 
 ## Private configuration
 
@@ -54,6 +57,9 @@ The default workstation tree is:
 
 ```text
 ~/.blue-zone/
+  ssh/
+    blue-zone_ed25519
+    blue-zone_ed25519.pub
   backups/<epoch>/
   proxmox/
     secrets.env
@@ -100,11 +106,12 @@ chmod 0600 \
   "${home}/guests/200/opnsense/secrets.env"
 ```
 
-Edit those copies. Set `pve_host` and `name` to OpenSSH `Host` aliases that
-define `HostName` and `User` in `~/.ssh/config`. For debian and LXC guests,
-SSH `User` must be `root`. Guest `ip` and
-`gateway` may still use documentation addresses such as `203.0.113.10`. Do
-not put operator config in the checkout.
+Edit those copies. Set `pve_host` to an OpenSSH `Host` alias that already
+defines `HostName` and `User root` in `~/.ssh/config`. Set `name` to the guest
+SSH alias; when `ip` is set, blue-zone writes that guest `Host` block for you.
+For debian and LXC guests, SSH `User` must be `root`. Guest `ip` and `gateway`
+may still use documentation addresses such as `203.0.113.10`. Do not put
+operator config in the checkout.
 
 Managed guests start at boot (`onboot=1`). Template 9000 is baked lean: 1 GiB
 RAM, 1 core, and the cloud image grown by 8 GiB. An existing larger template
@@ -114,41 +121,20 @@ LXC profiles keep a disposable root on `local-lvm` and persist only profile
 state under `/var/lib/blue-zone/guests/<vmid>/<profile>` on the Proxmox host.
 OPNsense stays a rebuildable FreeBSD VM; FreeBSD cannot run in LXC.
 
-Root on Proxmox is key-only. Debian and LXC guests use key-only root SSH with
-the managed workstation key at `~/.blue-zone/ssh/blue-zone_ed25519`. Provision
-installs that public key during guest create.
+Root on Proxmox is key-only. Debian and LXC guests all use the same shared lab
+key at `~/.blue-zone/ssh/blue-zone_ed25519`. Provision creates that key when
+missing, installs the public key into each guest, and clears stale
+`known_hosts` entries for the guest alias and IP on reconnect. For a local lab
+it is fine to point the Proxmox `Host` at that same `IdentityFile` too.
 
-Example SSH config:
+Example SSH config for the Proxmox node. Guest blocks with `ip` set are written
+by blue-zone and reuse the shared key:
 
 ```text
 Host pve-node
   HostName 203.0.113.10
   User root
-  IdentityFile ~/.ssh/your-pve-key
-
-Host guest-node
-  HostName 203.0.113.50
-  User root
   IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
-
-Host exit-node
-  HostName 203.0.113.51
-  User root
-  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
-
-Host lmstudio-node
-  HostName 203.0.113.52
-  User root
-  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
-
-Host syncthing-node
-  HostName 203.0.113.53
-  User root
-  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
-
-Host router-node
-  HostName 203.0.113.1
-  User root
 ```
 
 `BACKUPS_DIR` can override the backup output directory.

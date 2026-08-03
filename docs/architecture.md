@@ -7,7 +7,7 @@ flowchart TD
   workstation -->|SSH using operator config| proxmox[Proxmox node]
   proxmox -->|qm clone, set, start, stop, destroy| guest[managed Debian or OPNsense VM]
   proxmox -->|pct create, set, start, stop, destroy| lxc[managed LXC profile]
-  guest -->|root SSH with managed key for files, Docker, and rsync| data["service data below /opt/blue-zone"]
+  guest -->|root SSH with shared lab key for files, Docker, and rsync| data["service data below /opt/blue-zone"]
   guest -->|guest agent config restore| opnsense[OPNsense router]
   lxc -->|host bind mount| stateBind["/var/lib/blue-zone/guests/vmid/profile"]
 
@@ -129,8 +129,13 @@ CTs.
 When a managed CT already exists and matches desired config, provision starts
 it only and skips profile bootstrap. Profile bootstrap runs on create. Use
 `--force` to rebuild the disposable root and re-bootstrap.
-Create always installs the managed root SSH key from the workstation public
-key. Debian guests use the same key model via cloud-init and `qm set --sshkeys`.
+Create always installs one shared workstation public key into every Debian VM
+and LXC guest. That single private key lives at `~/.blue-zone/ssh/blue-zone_ed25519`
+and is reused across all guests; Debian install uses cloud-init and
+`qm set --sshkeys`. When guest `config.json` includes `ip`, config load also
+writes a marked OpenSSH `Host` block for `name` that points `IdentityFile` at
+that shared key. Stale guest host keys are cleared from `known_hosts` before
+the post-provision SSH wait.
 
 Native packages run under systemd inside the CT. Docker nesting is not used.
 

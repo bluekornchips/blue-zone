@@ -117,17 +117,17 @@ EOF
 	[[ "${output}" == *"wait_guest_ssh"* ]]
 	[[ "${output}" == *"managed LXC guest is ready as SSH alias test-guest"* ]]
 	[[ "${output}" != *"cloud-init"* ]]
-	[[ "${output}" == *"connect with ssh -i "* ]]
+	[[ "${output}" == *"connect with ssh test-guest or ssh -i "* ]]
 	[[ "${output}" == *"root@test-guest"* ]]
 }
 
-@test "guest_ssh_hint:: names the managed key the guest authorized" {
+@test "guest_ssh_hint:: names the shared lab key the guest authorized" {
 	local key_path
 	key_path="$(ssh_key_path)"
 
 	run guest_ssh_hint
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "run_guest:: connect with ssh -i ${key_path} root@test-guest" ]]
+	[[ "${output}" == "run_guest:: connect with ssh test-guest or ssh -i ${key_path} root@test-guest" ]]
 }
 
 @test "guest_wait_ssh_ready:: resets known hosts, waits, then prints the hint" {
@@ -140,7 +140,7 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"wait_guest_ssh"* ]]
 	[[ "${output}" == *"ready after"* ]]
-	[[ "${output}" == *"connect with ssh -i ${key_path} root@test-guest"* ]]
+	[[ "${output}" == *"connect with ssh test-guest or ssh -i ${key_path} root@test-guest"* ]]
 }
 
 @test "guest_lxc_power:: maps actions to pct verbs over PVE SSH" {

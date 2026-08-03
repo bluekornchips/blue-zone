@@ -470,6 +470,29 @@ EOF
 	[[ "${output}" == *"HostName"* ]]
 }
 
+@test "load_guest_config:: writes a guest Host block when ip is set and alias is missing" {
+	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+Host test-pve
+  HostName 203.0.113.10
+  User root
+EOF
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "debian",
+  "pve_host": "test-pve",
+  "name": "fresh-guest",
+  "ip": "203.0.113.88/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+
+	run load_guest_config 100
+	[[ "${status}" -eq 0 ]]
+	grep -q '# BEGIN blue-zone guest fresh-guest' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -q 'HostName 203.0.113.88' "${BLUE_ZONE_SSH_CONFIG}"
+	[[ "$(ssh_config_hostname fresh-guest)" == "203.0.113.88" ]]
+}
+
 @test "remote_ssh:: passes exact SSH option arguments with config file" {
 	_setup_fake_root
 	_write_fake_bin ssh <<'EOF'

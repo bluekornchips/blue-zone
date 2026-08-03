@@ -5,18 +5,38 @@
 
 _install_ssh() {
 	_write_fake_bin ssh <<'EOF'
-prev=""
-for a in "$@"; do
-	if [[ "${prev}" == "-G" ]]; then
-		case "${a}" in
-		test-pve) printf 'hostname 203.0.113.10\n' ;;
-		test-guest) printf 'hostname 203.0.113.50\n' ;;
-		*) printf 'hostname %s\n' "${a}" ;;
-		esac
+# Delegate -G host resolution to the real ssh binary; it already implements
+# OpenSSH Host matching. The fake ssh above is first on PATH, so find a real
+# one by absolute path instead of calling bare "ssh".
+real_ssh=""
+for candidate in /usr/bin/ssh /bin/ssh /usr/local/bin/ssh; do
+	if [[ -x "${candidate}" ]]; then
+		real_ssh="${candidate}"
+		break
+	fi
+done
+
+alias=""
+config=""
+previous=""
+for argument in "$@"; do
+	case "${previous}" in
+	-G) alias="${argument}" ;;
+	-F) config="${argument}" ;;
+	esac
+	previous="${argument}"
+done
+
+if [[ -n "${alias}" ]]; then
+	args=(-G "${alias}")
+	[[ -n "${config}" ]] && args=(-F "${config}" "${args[@]}")
+	if [[ -n "${real_ssh}" ]] && "${real_ssh}" "${args[@]}" 2>/dev/null; then
 		exit 0
 	fi
-	prev="${a}"
-done
+	printf 'hostname %s\n' "${alias}"
+	exit 0
+fi
+
 printf 'ssh mock'
 printf ' <%s>' "$@"
 printf '\n'
