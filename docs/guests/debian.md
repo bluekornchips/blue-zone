@@ -33,7 +33,7 @@ Compose run uses that service's staging directory as the project directory, so
 a guest `secrets.env` next to that service's compose file is loaded for that
 service.
 
-Install pushes every file below `~/.blue-zone/guests/<vmid>/<service>/` onto
+Install pushes every file below `~/.config/blue-zone/guests/<vmid>/<service>/` onto
 the guest at the matching path below `/opt/blue-zone/data/<service>/`. No local
 override directory means nothing extra is pushed for that service.
 
@@ -44,7 +44,7 @@ and low resolution RTSP URLs for each camera, then install:
 
 ```bash
 vmid=100
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/guests/${vmid}/frigate"
 cp examples/guests/debian/frigate/secrets.env \
   "${home}/guests/${vmid}/frigate/secrets.env"

@@ -6,7 +6,7 @@ commands. See [architecture.md](architecture.md) for design and
 [restore.md](restore.md) for backup restore.
 
 Tracked examples live under `examples/guests/<name>/`. Copy each tree
-into `~/.blue-zone/guests/<vmid>/` for the VMID you assign on Proxmox. The
+into `~/.config/blue-zone/guests/<vmid>/` for the VMID you assign on Proxmox. The
 runtime home is always keyed by VMID; example directory names are profile
 labels only.
 

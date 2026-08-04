@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Workstation paths and guest configuration loading.
-# Private config tree: ~/.blue-zone/{proxmox,guests,ssh,backups}
+# Private config tree: ~/.config/blue-zone/{proxmox,guests,ssh,backups}
 #
 
 source "${BASH_SOURCE%/*}/../../config/defaults.sh"
@@ -31,7 +31,7 @@ blue_zone_home() {
 	if [[ -n "${BLUE_ZONE_HOME:-}" ]]; then
 		home="${BLUE_ZONE_HOME}"
 	elif [[ -n "${HOME:-}" ]]; then
-		home="${HOME}/.blue-zone"
+		home="${HOME}/.config/blue-zone"
 	else
 		echo "blue_zone_home:: HOME or BLUE_ZONE_HOME is required" >&2
 		return 1

@@ -15,7 +15,7 @@ DNS, firewall, and plugin state come only from encrypted `config.xml`.
 
 ```bash
 vmid=200
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/guests/${vmid}"
 cp -a examples/guests/opnsense/. "${home}/guests/${vmid}/"
 chmod 600 \

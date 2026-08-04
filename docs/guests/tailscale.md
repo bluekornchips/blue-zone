@@ -38,7 +38,7 @@ Then:
 
 ```bash
 vmid=101
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/guests/${vmid}"
 cp -a examples/guests/tailscale/. "${home}/guests/${vmid}/"
 chmod 600 "${home}/guests/${vmid}/tailscale/secrets.env"

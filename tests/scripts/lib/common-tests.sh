@@ -25,14 +25,14 @@ usage() {
 	return 0
 }
 
-@test "blue_zone_home:: defaults under HOME/.blue-zone and honors overrides" {
+@test "blue_zone_home:: defaults under HOME/.config/blue-zone and honors overrides" {
 	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
 	run blue_zone_home
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/.blue-zone" ]]
+	[[ "${output}" == "${HOME}/.config/blue-zone" ]]
 
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/explicit-home"
 	export BLUE_ZONE_HOME
@@ -41,17 +41,17 @@ usage() {
 	[[ "${output}" == "${BLUE_ZONE_HOME}" ]]
 }
 
-@test "default_backups_dir:: defaults under ~/.blue-zone/backups" {
+@test "default_backups_dir:: defaults under ~/.config/blue-zone/backups" {
 	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
 	run default_backups_dir
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/.blue-zone/backups" ]]
+	[[ "${output}" == "${HOME}/.config/blue-zone/backups" ]]
 }
 
-@test "blue_zone_ssh_keys_home:: defaults under ~/.blue-zone/ssh" {
+@test "blue_zone_ssh_keys_home:: defaults under ~/.config/blue-zone/ssh" {
 	local home="${BATS_TEST_TMPDIR}/home"
 	local custom_keys="${BATS_TEST_TMPDIR}/custom-keys"
 
@@ -61,7 +61,7 @@ usage() {
 		blue_zone_ssh_keys_home
 	'
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${home}/.blue-zone/ssh" ]]
+	[[ "${output}" == "${home}/.config/blue-zone/ssh" ]]
 
 	run env SSH_KEYS_DIR="${custom_keys}" HOME="${home}" bash -c '
 		source "'"${REPO_ROOT}"'/scripts/lib/common.sh"
@@ -78,7 +78,7 @@ usage() {
 
 	run guest_config_path 100
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/.blue-zone/guests/100/config.json" ]]
+	[[ "${output}" == "${HOME}/.config/blue-zone/guests/100/config.json" ]]
 }
 
 @test "load_guest_config:: exports validated guest facts" {

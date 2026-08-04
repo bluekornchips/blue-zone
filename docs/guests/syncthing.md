@@ -42,7 +42,7 @@ Set `type` to `lxc` and `profile` to `syncthing` in `config.json`. Put
 
 ```bash
 vmid=103
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/guests/${vmid}"
 cp -a examples/guests/syncthing/. "${home}/guests/${vmid}/"
 chmod 600 "${home}/guests/${vmid}/syncthing/secrets.env"

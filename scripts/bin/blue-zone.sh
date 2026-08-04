@@ -15,9 +15,9 @@ Commands:
   compose <vmid> logs <service>
   proxmox setup <pve_host> [-r|--dry-run]
 
-Guest config is read from ~/.blue-zone/guests/<vmid>/config.json.
-Proxmox node config is read from ~/.blue-zone/proxmox/.
-Copy examples/ into ~/.blue-zone and edit.
+Guest config is read from ~/.config/blue-zone/guests/<vmid>/config.json.
+Proxmox node config is read from ~/.config/blue-zone/proxmox/.
+Copy examples/ into ~/.config/blue-zone and edit.
 
 Global:
   -h, --help    Show this help

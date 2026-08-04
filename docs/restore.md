@@ -8,7 +8,7 @@ service data before relying on it.
 Each completed run is below:
 
 ```text
-~/.blue-zone/backups/<epoch>/
+~/.config/blue-zone/backups/<epoch>/
 ```
 
 Set `BLUE_ZONE_HOME` or `BACKUPS_DIR` to replace that path.
@@ -39,7 +39,7 @@ Staging directories ending in `.partial` are incomplete and must not be used.
 
 ```bash
 epoch="${BACKUP_EPOCH:?set BACKUP_EPOCH to the backup epoch}"
-backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.blue-zone}/backups}/${epoch}"
+backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}/backups}/${epoch}"
 jq . "${backup_run}/manifest.json"
 ```
 
@@ -109,7 +109,7 @@ file.
 
 ```bash
 ./scripts/bin/blue-zone.sh backup 200
-backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.blue-zone}/backups}/$(ls -1 "${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.blue-zone}/backups}" | tail -n1)"
+backup_run="${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}/backups}/$(ls -1 "${BACKUPS_DIR:-${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}/backups}" | tail -n1)"
 jq . "${backup_run}/opnsense/meta.json"
 ```
 
@@ -119,9 +119,9 @@ jq . "${backup_run}/opnsense/meta.json"
 
 ```bash
 cp "${backup_run}/opnsense/config.xml.age" \
-  "${BLUE_ZONE_HOME:-${HOME}/.blue-zone}/guests/200/opnsense/config.xml.age"
+  "${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}/guests/200/opnsense/config.xml.age"
 chmod 0600 \
-  "${BLUE_ZONE_HOME:-${HOME}/.blue-zone}/guests/200/opnsense/config.xml.age"
+  "${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}/guests/200/opnsense/config.xml.age"
 ```
 
 4. Restore-test on isolated bridges first. Clone from the golden template onto

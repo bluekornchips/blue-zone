@@ -6,7 +6,7 @@ ARGS ?=
 VMID ?= 100
 SERVICE ?=
 
-GUEST_HOME := $(if $(BLUE_ZONE_HOME),$(BLUE_ZONE_HOME),$(HOME)/.blue-zone)
+GUEST_HOME := $(if $(BLUE_ZONE_HOME),$(BLUE_ZONE_HOME),$(HOME)/.config/blue-zone)
 GUEST_CONFIG := $(GUEST_HOME)/guests/$(VMID)/config.json
 GUEST_TYPE := $(shell jq -r '.type // empty' $(GUEST_CONFIG) 2>/dev/null)
 SERVICE_ARG := $(if $(strip $(SERVICE)),"$(SERVICE)")

@@ -11,14 +11,14 @@ flowchart TD
   guest -->|guest agent config restore| opnsense[OPNsense router]
   lxc -->|host bind mount| stateBind["/var/lib/blue-zone/guests/vmid/profile"]
 
-  state["~/.blue-zone"] --> guestsTree["guests/"]
+  state["~/.config/blue-zone"] --> guestsTree["guests/"]
   state --> proxmoxTree["proxmox/"]
   state --> backups["backups/"]
 ```
 
-Private guest config lives under `~/.blue-zone/guests/<vmid>/`. Proxmox node
-Tailscale and notification config lives under `~/.blue-zone/proxmox/`. Backup
-output lives under `~/.blue-zone/backups/`. Operator example trees live under
+Private guest config lives under `~/.config/blue-zone/guests/<vmid>/`. Proxmox node
+Tailscale and notification config lives under `~/.config/blue-zone/proxmox/`. Backup
+output lives under `~/.config/blue-zone/backups/`. Operator example trees live under
 `examples/` in the checkout.
 
 Tracked examples under `examples/guests/` are named by profile. Sample
@@ -44,11 +44,11 @@ helpers.
 
 `scripts/guest.sh` owns shared guest orchestration. Type hooks live in
 `scripts/guests/{debian,lxc,opnsense}.sh`. Remote provisioners live under
-`scripts/guests/<type>/`. Config pairs with `~/.blue-zone/guests/`.
+`scripts/guests/<type>/`. Config pairs with `~/.config/blue-zone/guests/`.
 
 `scripts/proxmox.sh` orchestrates node setup. Modules under
 `scripts/lib/proxmox/` and remotes `scripts/remote/proxmox-*.sh` own harden,
-Tailscale, and SMTP notifications. They pair with `~/.blue-zone/proxmox/`.
+Tailscale, and SMTP notifications. They pair with `~/.config/blue-zone/proxmox/`.
 
 `config/defaults.sh` sources every module under `config/guests/`. Every
 hardcoded operational default is a plain `DEFAULT_*` literal, never
@@ -130,7 +130,7 @@ When a managed CT already exists and matches desired config, provision starts
 it only and skips profile bootstrap. Profile bootstrap runs on create. Use
 `--force` to rebuild the disposable root and re-bootstrap.
 Create always installs one shared workstation public key into every Debian VM
-and LXC guest. That single private key lives at `~/.blue-zone/ssh/blue-zone_ed25519`
+and LXC guest. That single private key lives at `~/.config/blue-zone/ssh/blue-zone_ed25519`
 and is reused across all guests; Debian install uses cloud-init and
 `qm set --sshkeys`. When guest `config.json` includes `ip`, config load also
 writes a marked OpenSSH `Host` block for `name` that points `IdentityFile` at
@@ -183,7 +183,7 @@ key before copying service files. Files use guest-side `mktemp`, `tee`, and
 atomic rename.
 
 After staging a service's tracked `docker-compose.yaml` and config, install
-also walks `~/.blue-zone/guests/<vmid>/<service>/` and pushes every file found
+also walks `~/.config/blue-zone/guests/<vmid>/<service>/` and pushes every file found
 there to the matching path below `/opt/blue-zone/data/<service>/`. This is
 how an operator `secrets.env` or other local secret reaches the guest, without
 ever entering the checkout. A missing local directory is not an error.

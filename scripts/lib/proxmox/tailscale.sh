@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Proxmox node Tailscale install and bring-up.
-# Owns TS_* keys from ~/.blue-zone/proxmox/secrets.env.
+# Owns TS_* keys from ~/.config/blue-zone/proxmox/secrets.env.
 #
 
 # Install Tailscale on PVE_HOST and authenticate with TS_AUTHKEY.

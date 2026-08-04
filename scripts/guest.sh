@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Provision and destroy managed Proxmox guests.
-# Uses workstation guest config under ~/.blue-zone/guests/.
+# Uses workstation guest config under ~/.config/blue-zone/guests/.
 # Type hooks live in scripts/guests/{debian,lxc,opnsense}.sh.
 #
 

@@ -45,7 +45,7 @@ uses a separate FreeBSD lifecycle.
 `pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
 Define the Proxmox alias in SSH config with `HostName` set; it must connect as
 `root` with an SSH key and `BatchMode`. One shared lab key at
-`~/.blue-zone/ssh/blue-zone_ed25519` is created when missing and reused for
+`~/.config/blue-zone/ssh/blue-zone_ed25519` is created when missing and reused for
 every Debian VM and LXC guest. When guest `config.json` sets `ip`, blue-zone
 writes a marked guest `Host` block into `${BLUE_ZONE_SSH_CONFIG:-~/.ssh/config}`
 with that same `IdentityFile`. Guests without `ip` still need a hand-written
@@ -56,7 +56,7 @@ guest `Host` block that points at the shared key.
 The default workstation tree is:
 
 ```text
-~/.blue-zone/
+~/.config/blue-zone/
   ssh/
     blue-zone_ed25519
     blue-zone_ed25519.pub
@@ -78,13 +78,13 @@ when updating an existing home tree.
 Tracked examples are named by profile under `examples/guests/`. Sample
 VMIDs and copy steps for each profile are in [docs/guests.md](docs/guests.md).
 
-Set `BLUE_ZONE_HOME` to replace `~/.blue-zone`. Use an absolute path.
+Set `BLUE_ZONE_HOME` to replace `~/.config/blue-zone`. Use an absolute path.
 
 Create config from the public example tree. Copy each profile into the VMID
 directory you use on Proxmox:
 
 ```bash
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/proxmox" \
   "${home}/guests/100" \
   "${home}/guests/101" \
@@ -122,7 +122,7 @@ state under `/var/lib/blue-zone/guests/<vmid>/<profile>` on the Proxmox host.
 OPNsense stays a rebuildable FreeBSD VM; FreeBSD cannot run in LXC.
 
 Root on Proxmox is key-only. Debian and LXC guests all use the same shared lab
-key at `~/.blue-zone/ssh/blue-zone_ed25519`. Provision creates that key when
+key at `~/.config/blue-zone/ssh/blue-zone_ed25519`. Provision creates that key when
 missing, installs the public key into each guest, and clears stale
 `known_hosts` entries for the guest alias and IP on reconnect. For a local lab
 it is fine to point the Proxmox `Host` at that same `IdentityFile` too.
@@ -134,7 +134,7 @@ by blue-zone and reuse the shared key:
 Host pve-node
   HostName 203.0.113.10
   User root
-  IdentityFile ~/.blue-zone/ssh/blue-zone_ed25519
+  IdentityFile ~/.config/blue-zone/ssh/blue-zone_ed25519
 ```
 
 `BACKUPS_DIR` can override the backup output directory.
@@ -197,7 +197,7 @@ a second VMID. For OPNsense, `--force` also requires a fresh
 
 ## Proxmox node setup
 
-`proxmox setup <pve_host>` reads `~/.blue-zone/proxmox/` and runs:
+`proxmox setup <pve_host>` reads `~/.config/blue-zone/proxmox/` and runs:
 
 1. Node harden: chrony, SMART, SSH key-only drop-in, sysctl baseline, daily
    `/etc/pve` config backup, KVM readiness, and host `qemu-guest-agent` when

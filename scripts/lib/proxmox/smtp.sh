@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Proxmox built-in SMTP notification endpoints and matchers.
-# Owns SMTP_* from ~/.blue-zone/proxmox/secrets.env and notifications.json.
+# Owns SMTP_* from ~/.config/blue-zone/proxmox/secrets.env and notifications.json.
 #
 
 # Apply SMTP endpoint and matcher config on PVE_HOST via pvesh.

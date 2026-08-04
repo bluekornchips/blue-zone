@@ -17,7 +17,7 @@ is reachable.
 
 ```bash
 vmid=102
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/guests/${vmid}"
 cp -a examples/guests/lmstudio/. "${home}/guests/${vmid}/"
 ./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
@@ -62,7 +62,7 @@ From an allowlisted PC:
 
 ```bash
 vmid=102
-home="${BLUE_ZONE_HOME:-${HOME}/.blue-zone}"
+home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 ct_ip="$(jq -r '.ip | split("/")[0]' "${home}/guests/${vmid}/config.json")"
 curl -fsS "http://${ct_ip}:1234/v1/models"
 model_id="$(curl -fsS "http://${ct_ip}:1234/v1/models" | jq -r '.data[] | select(.id | test("embed";"i") | not) | .id' | head -n1)"
