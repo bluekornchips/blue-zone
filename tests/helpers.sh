@@ -3,20 +3,32 @@
 # Shared Bats test helpers.
 #
 
+# Resolve REPO_ROOT and ENTRY for bats suites. Optionally set SCRIPT.
+#
+# Arguments:
+# - $1 optional script path relative to scripts/, e.g. backup.sh or bin/shodan-audit.sh
+#
+# Side Effects:
+# - Exports REPO_ROOT and ENTRY
+# - Exports SCRIPT when $1 is set
+#
+# Returns:
+# - 0 on success
+# - 1 when the repository root, entrypoint, or script cannot be resolved
 _setup_file() {
 	local script_name="${1:-}"
 
 	if [[ -z "${REPO_ROOT:-}" ]]; then
 		REPO_ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)" || {
-			echo "Cannot resolve repository root" >&2
+			echo "_setup_file:: cannot resolve repository root" >&2
 			return 1
 		}
 	fi
-	GIT_ROOT="${REPO_ROOT}"
-	export REPO_ROOT GIT_ROOT
+	export REPO_ROOT
+
 	ENTRY="${REPO_ROOT}/scripts/bin/blue-zone.sh"
 	[[ -f "${ENTRY}" ]] || {
-		echo "Entrypoint not found: ${ENTRY}" >&2
+		echo "_setup_file:: entrypoint not found: ${ENTRY}" >&2
 		return 1
 	}
 	export ENTRY
@@ -24,7 +36,7 @@ _setup_file() {
 	if [[ -n "${script_name}" ]]; then
 		SCRIPT="${REPO_ROOT}/scripts/${script_name}"
 		[[ -f "${SCRIPT}" ]] || {
-			echo "Script not found: ${SCRIPT}" >&2
+			echo "_setup_file:: script not found: ${SCRIPT}" >&2
 			return 1
 		}
 		export SCRIPT

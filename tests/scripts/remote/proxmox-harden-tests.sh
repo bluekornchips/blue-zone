@@ -1,14 +1,14 @@
 #!/usr/bin/env bats
 
-load ../../helpers.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
 	HARDEN_SCRIPT="${REPO_ROOT}/scripts/remote/proxmox-harden.sh"
 	_setup_fake_root
 	mkdir -p \

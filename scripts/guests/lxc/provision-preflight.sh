@@ -62,8 +62,7 @@ validate_inputs() {
 		return 1
 	fi
 	case "${LXC_STATE_PATH}/" in
-	"${LXC_STATE_ROOT}/${VMID}/"*)
-		;;
+	"${LXC_STATE_ROOT}/${VMID}/"*) ;;
 	*)
 		echo "validate_inputs:: state path must be under ${LXC_STATE_ROOT}/${VMID}" >&2
 		return 1

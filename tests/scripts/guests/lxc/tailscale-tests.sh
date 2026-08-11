@@ -3,16 +3,16 @@
 # Tests for scripts/guests/lxc/tailscale.sh profile helpers.
 #
 
-load ../../../helpers.sh
-load ../../../mocks.sh
-
 setup_file() {
+	load ../../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../../helpers.sh
+	load ../../../mocks.sh
 	_setup_fake_root
 	source "${REPO_ROOT}/config/defaults.sh"
 	source "${REPO_ROOT}/scripts/lib/config.sh"
@@ -28,8 +28,8 @@ setup() {
 	PVE_HOST="test-pve"
 	HOST_DEV_ROOT="${FAKE_ROOT}"
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
-	export VMID TS_AUTHKEY TS_EXTRA_ARGS SERVICES LAN_CIDR FRIGATE_TARGET
-	export FRIGATE_VMID PVE_HOST HOST_DEV_ROOT BLUE_ZONE_HOME
+	export VMID TS_AUTHKEY TS_EXTRA_ARGS SERVICES
+	export LAN_CIDR FRIGATE_TARGET FRIGATE_VMID PVE_HOST HOST_DEV_ROOT BLUE_ZONE_HOME
 	mkdir -p "${FAKE_ROOT}/dev/net"
 	: >"${FAKE_ROOT}/dev/net/tun"
 	_write_fake_bin pct <<'INNER'
@@ -128,6 +128,15 @@ EOF
 	bring_up_tailscale
 	! grep -Fq -- '--advertise-exit-node' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- '--hostname=custom' "${FAKE_ROOT}/pct.log"
+}
+
+@test "tailscale::attach_devices passes only tun" {
+	SERVICES="exit"
+	export SERVICES
+
+	tailscale_attach_devices
+	! grep -Fq -- '--features nesting=1' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- '/dev/net/tun' "${FAKE_ROOT}/pct.log"
 }
 
 @test "tailscale::configure_frigate_serve is a no-op without service" {

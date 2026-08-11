@@ -26,8 +26,8 @@ tailscale_resource_defaults() {
 # Parse the tailscale profile's services object into GUEST_CONFIG_SERVICES,
 # GUEST_CONFIG_LAN_CIDR, and GUEST_CONFIG_FRIGATE_VMID.
 #
-# services is an object, not an array: `exit` is a boolean gate, defaulting to
-# false, and every other supported key names its target as an integer VMID.
+# services is an object, not an array: `exit` is a boolean gate defaulting to
+# false. `frigate` names its target as an integer VMID.
 #
 # Inputs:
 # - $1: path to config.json
@@ -52,7 +52,9 @@ tailscale_parse_config() {
 	fi
 
 	local unknown_keys
-	unknown_keys="$(jq -er '(.services // {}) | (keys - ["exit", "frigate"]) | join(",")' "${config}")" || return 1
+	unknown_keys="$(jq -er \
+		'(.services // {}) | (keys - ["exit", "frigate"]) | join(",")' \
+		"${config}")" || return 1
 	if [[ -n "${unknown_keys}" ]]; then
 		echo "load_guest_config:: unsupported service key '${unknown_keys}'" >&2
 		return 1

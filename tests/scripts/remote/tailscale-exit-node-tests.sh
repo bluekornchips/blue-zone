@@ -3,15 +3,15 @@
 # Tests for scripts/remote/tailscale-exit-node.sh
 #
 
-load ../../helpers.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
 	EXIT_SCRIPT="${REPO_ROOT}/scripts/remote/tailscale-exit-node.sh"
 	_setup_fake_root
 	SYSCTL_DROP_IN="${FAKE_ROOT}/etc/sysctl.d/99-blue-zone-tailscale-exit.conf"

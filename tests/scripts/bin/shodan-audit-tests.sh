@@ -3,15 +3,15 @@
 # Tests for scripts/bin/shodan-audit.sh
 #
 
-load ../../helpers.sh
-
 setup_file() {
-	_setup_file "bin/shodan-audit.sh"
+	load ../../helpers.sh
+	_setup_file bin/shodan-audit.sh
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
 	source "${SCRIPT}"
 	unset SHODAN_API_KEY
 

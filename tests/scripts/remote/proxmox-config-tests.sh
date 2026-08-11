@@ -2,16 +2,16 @@
 #
 # Direct tests for shared Proxmox config helpers.
 
-load ../../helpers.sh
-load ../../mocks.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
+	load ../../mocks.sh
 	source "${REPO_ROOT}/scripts/remote/proxmox-config.sh"
 	VM_CONFIG_RESULT=""
 	_setup_fake_root

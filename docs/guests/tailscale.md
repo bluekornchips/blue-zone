@@ -15,24 +15,24 @@ the `services` object:
 ```json
 "ip": "203.0.113.51/24",
 "services": {
-  "exit": true,
-  "frigate": 100
+  "exit": true
 }
 ```
 
-`services` keys are `exit` and `frigate`. `exit` is a boolean gate, and
-defaults to `false` when absent. `frigate` names the Frigate guest's VMID as
-an integer; omit the key to disable it.
+`services` keys are `exit` and `frigate`. `exit` is a boolean gate and defaults
+to `false` when absent. `frigate` is optional: set it to another guest's VMID
+when this CT should Serve that guest's Frigate UI; omit the key to disable Serve.
 
 - `exit: true` advertises exit-node and the LAN network derived from `ip`,
   tagged `tag:exit`. Example: `203.0.113.51/24` advertises `203.0.113.0/24`.
 - `frigate: <vmid>` runs Tailscale Serve inside the CT to
   `https+insecure://` plus that Frigate guest's LAN IP on port `8971`.
-  The address comes from `ip` in `guests/<vmid>/config.json`.
+  The address comes from `ip` in `guests/<vmid>/config.json`. The tracked
+  Tailscale example tree does not enable this; set it only when you also run a
+  Frigate guest.
 
-Either service can stand alone. Both can be set together. Optional
-`TS_EXTRA_ARGS` in secrets.env is only for flags not covered by those
-services.
+Either service can stand alone. Optional `TS_EXTRA_ARGS` in secrets.env is only
+for flags not covered by those services.
 
 Then:
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
-load ../../helpers.sh
-load ../../mocks.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
+	load ../../mocks.sh
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
 	source "${REPO_ROOT}/scripts/lib/common.sh"
@@ -241,6 +241,35 @@ EOF
 	[[ "${SERVICES}" == "exit,frigate:200" ]]
 	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
 	[[ "${FRIGATE_VMID}" == "200" ]]
+}
+
+@test "load_guest_config:: rejects unknown services.mullvad key" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "tailscale",
+  "pve_host": "test-pve",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.51/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
+  "services": {
+    "exit": true,
+    "mullvad": true
+  }
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-test\n' \
+		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+
+	run load_guest_config 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"unsupported service key"* ]]
+	[[ "${output}" == *"mullvad"* ]]
 }
 
 @test "load_guest_config:: defaults exit to false and skips frigate when absent" {

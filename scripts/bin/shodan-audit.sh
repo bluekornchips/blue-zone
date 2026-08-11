@@ -184,8 +184,7 @@ wait_for_scan() {
 		DONE)
 			return 0
 			;;
-		SUBMITTING | QUEUE | PROCESSING)
-			;;
+		SUBMITTING | QUEUE | PROCESSING) ;;
 		*)
 			echo "wait_for_scan:: unexpected scan status: ${status}" >&2
 			return 1

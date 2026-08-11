@@ -13,7 +13,6 @@
   "gateway": "203.0.113.1",
   "state_path": "/var/lib/blue-zone/guests/101/tailscale",
   "services": {
-    "exit": true,
-    "frigate": 101
+    "exit": true
   }
 }

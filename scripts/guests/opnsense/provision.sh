@@ -32,8 +32,7 @@ journal_record() {
 	guest)
 		CREATED_GUEST="true"
 		;;
-	*)
-		;;
+	*) ;;
 	esac
 
 	return 0

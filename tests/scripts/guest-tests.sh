@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
-load ../helpers.sh
-load ../mocks.sh
-
 setup_file() {
-	_setup_file "guest.sh"
+	load ../helpers.sh
+	_setup_file guest.sh
 
 	return 0
 }
 
 setup() {
+	load ../helpers.sh
+	load ../mocks.sh
 	_setup
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
@@ -82,6 +82,17 @@ _run_guest() {
 	[[ "${joined}" == *"/scripts/guests/lxc/tailscale.sh"* ]]
 	[[ "${joined}" != *"/scripts/guests/lxc/lmstudio.sh"* ]]
 	[[ "${joined}" == *"/scripts/guests/lxc/provision.sh"* ]]
+}
+
+@test "guest_lxc_provision_files:: uses the syncthing module for that profile" {
+	GUEST_TYPE="lxc"
+	LXC_PROFILE="syncthing"
+	GUEST_PROVISION_FILES=()
+	guest_provision_files
+	local joined
+	joined="$(printf '%s\n' "${GUEST_PROVISION_FILES[@]}")"
+	[[ "${joined}" == *"/scripts/guests/lxc/syncthing.sh"* ]]
+	[[ "${joined}" != *"/scripts/guests/lxc/tailscale.sh"* ]]
 }
 
 @test "wait_guest_ssh:: succeeds after a working probe" {

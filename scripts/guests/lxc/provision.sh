@@ -37,8 +37,7 @@ journal_record() {
 	ct)
 		CREATED_CT="true"
 		;;
-	*)
-		;;
+	*) ;;
 	esac
 
 	return 0

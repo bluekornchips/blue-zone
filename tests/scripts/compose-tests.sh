@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
-load ../helpers.sh
-load ../mocks.sh
-
 setup_file() {
-	_setup_file "compose.sh"
+	load ../helpers.sh
+	_setup_file compose.sh
 
 	return 0
 }
 
 setup() {
+	load ../helpers.sh
+	load ../mocks.sh
 	_setup
 	source "${REPO_ROOT}/scripts/lib/services.sh"
 	_setup_ssh_keys_tmpdir

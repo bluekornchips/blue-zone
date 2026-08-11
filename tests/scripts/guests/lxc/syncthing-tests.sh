@@ -3,16 +3,16 @@
 # Tests for scripts/guests/lxc/syncthing.sh profile helpers.
 #
 
-load ../../../helpers.sh
-load ../../../mocks.sh
-
 setup_file() {
+	load ../../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../../helpers.sh
+	load ../../../mocks.sh
 	_setup_fake_root
 	source "${REPO_ROOT}/config/defaults.sh"
 	source "${REPO_ROOT}/scripts/guests/lxc/syncthing.sh"

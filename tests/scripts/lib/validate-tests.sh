@@ -1,14 +1,14 @@
 #!/usr/bin/env bats
 
-load ../../helpers.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
 	source "${REPO_ROOT}/scripts/lib/validate.sh"
 
 	return 0

@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
-load ../helpers.sh
-load ../mocks.sh
-
 setup_file() {
-	_setup_file "backup.sh"
+	load ../helpers.sh
+	_setup_file backup.sh
 
 	return 0
 }
 
 setup() {
+	load ../helpers.sh
+	load ../mocks.sh
 	_setup
 	_setup_local_config
 	_setup_backup_targets

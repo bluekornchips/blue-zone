@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
-load ../../../helpers.sh
-load ../../../mocks.sh
-
 setup_file() {
+	load ../../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../../helpers.sh
+	load ../../../mocks.sh
 	DESTROY="${REPO_ROOT}/scripts/guests/destroy.sh"
 	_setup_fake_root
 	CONF_DIR="${FAKE_ROOT}/lxc"

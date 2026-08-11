@@ -248,8 +248,7 @@ validate_lxc_state_path() {
 
 	validate_absolute_path "lxc state path" "${path}" || return 1
 	case "${path}/" in
-	"${prefix}/"*)
-		;;
+	"${prefix}/"*) ;;
 	*)
 		echo "validate_lxc_state_path:: path must be under ${prefix}" >&2
 		return 1

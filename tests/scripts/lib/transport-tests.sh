@@ -1,15 +1,15 @@
 #!/usr/bin/env bats
 
-load ../../helpers.sh
-load ../../mocks.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
+	load ../../mocks.sh
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
 	_setup_fake_root

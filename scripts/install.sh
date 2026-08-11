@@ -268,8 +268,7 @@ publish_staged_file() {
 		confirm_overwrite "${destination}" || return 1
 		backup="$(guest_ssh mktemp "${destination_dir}/.blue-zone-backup.XXXXXX")" || return 1
 		case "${backup}" in
-		"${destination_dir}/"*)
-			;;
+		"${destination_dir}/"*) ;;
 		*)
 			echo "publish_staged_file:: backup path escaped destination directory" >&2
 			remove_remote_temp "${backup}" >/dev/null 2>&1
@@ -324,8 +323,7 @@ publish_local_file() {
 		"${local_source}" \
 		"${destination_dir}/.blue-zone-copy.XXXXXX")" || return 1
 	case "${remote_temp}" in
-	"${destination_dir}/"*)
-		;;
+	"${destination_dir}/"*) ;;
 	*)
 		echo "publish_local_file:: temporary path escaped destination directory" >&2
 		remove_remote_temp "${remote_temp}" >/dev/null 2>&1

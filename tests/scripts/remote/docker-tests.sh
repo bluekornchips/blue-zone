@@ -1,14 +1,14 @@
 #!/usr/bin/env bats
 
-load ../../helpers.sh
-
 setup_file() {
+	load ../../helpers.sh
 	_setup_file
 
 	return 0
 }
 
 setup() {
+	load ../../helpers.sh
 	DOCKER_SCRIPT="${REPO_ROOT}/scripts/remote/docker.sh"
 	_setup_fake_root
 	APT_KEYRINGS_DIR="${FAKE_ROOT}/etc/apt/keyrings"
