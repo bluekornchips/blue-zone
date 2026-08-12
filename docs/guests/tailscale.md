@@ -19,9 +19,9 @@ the `services` object:
 }
 ```
 
-`services` keys are `exit` and `frigate`. `exit` is a boolean gate and defaults
-to `false` when absent. `frigate` is optional: set it to another guest's VMID
-when this CT should Serve that guest's Frigate UI; omit the key to disable Serve.
+`exit` is a boolean gate and defaults to `false` when absent. `frigate` is
+optional: set it to another guest's VMID when this CT should Serve that guest's
+Frigate UI; omit the key to disable Serve.
 
 - `exit: true` advertises exit-node and the LAN network derived from `ip`,
   tagged `tag:exit`. Example: `203.0.113.51/24` advertises `203.0.113.0/24`.
@@ -32,7 +32,8 @@ when this CT should Serve that guest's Frigate UI; omit the key to disable Serve
   Frigate guest.
 
 Either service can stand alone. Optional `TS_EXTRA_ARGS` in secrets.env is only
-for flags not covered by those services.
+for flags not covered by those services. For private internet egress using an
+existing VPN account, see [Mullvad WireGuard](mullvad.md).
 
 Then:
 
@@ -68,6 +69,6 @@ using the exit node. The advertised route exposes the remote LAN; the client
 option preserves the client's local LAN.
 
 Provision installs the native Tailscale package, enables forwarding inside the
-CT network namespace, passes only `/dev/net/tun`, and runs `tailscale up` with
+CT network namespace, passes `/dev/net/tun`, and runs `tailscale up` with
 operator secrets. `--force` destroys only the managed CT root and keeps the
 bind mount.

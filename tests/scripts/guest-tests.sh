@@ -75,24 +75,25 @@ _run_guest() {
 
 @test "guest_lxc_provision_files:: bundles only the selected profile module" {
 	GUEST_TYPE="lxc"
-	LXC_PROFILE="tailscale"
+	LXC_PROFILE="mullvad"
 	guest_provision_files
 	local joined
 	joined="$(printf '%s\n' "${GUEST_PROVISION_FILES[@]}")"
 	[[ "${joined}" == *"/scripts/guests/lxc/tailscale.sh"* ]]
+	[[ "${joined}" == *"/scripts/guests/lxc/mullvad.sh"* ]]
 	[[ "${joined}" != *"/scripts/guests/lxc/lmstudio.sh"* ]]
 	[[ "${joined}" == *"/scripts/guests/lxc/provision.sh"* ]]
 }
 
-@test "guest_lxc_provision_files:: uses the syncthing module for that profile" {
+@test "guest_lxc_provision_files:: keeps Tailscale profile standalone" {
 	GUEST_TYPE="lxc"
-	LXC_PROFILE="syncthing"
+	LXC_PROFILE="tailscale"
 	GUEST_PROVISION_FILES=()
 	guest_provision_files
 	local joined
 	joined="$(printf '%s\n' "${GUEST_PROVISION_FILES[@]}")"
-	[[ "${joined}" == *"/scripts/guests/lxc/syncthing.sh"* ]]
-	[[ "${joined}" != *"/scripts/guests/lxc/tailscale.sh"* ]]
+	[[ "${joined}" == *"/scripts/guests/lxc/tailscale.sh"* ]]
+	[[ "${joined}" != *"/scripts/guests/lxc/mullvad.sh"* ]]
 }
 
 @test "wait_guest_ssh:: succeeds after a working probe" {

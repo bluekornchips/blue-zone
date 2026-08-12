@@ -243,33 +243,29 @@ EOF
 	[[ "${FRIGATE_VMID}" == "200" ]]
 }
 
-@test "load_guest_config:: rejects unknown services.mullvad key" {
+@test "load_guest_config:: loads Mullvad as an exit-only profile" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "lxc",
-  "profile": "tailscale",
+  "profile": "mullvad",
   "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
   "gateway": "203.0.113.1",
-  "state_path": "/var/lib/blue-zone/guests/100/tailscale",
-  "services": {
-    "exit": true,
-    "mullvad": true
-  }
+  "state_path": "/var/lib/blue-zone/guests/100/mullvad"
 }
 EOF
 	# shellcheck disable=SC2031
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/mullvad"
 	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/guests/100/mullvad/secrets.env"
 
-	run load_guest_config 100
-	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"unsupported service key"* ]]
-	[[ "${output}" == *"mullvad"* ]]
+	load_guest_config 100
+	[[ "${LXC_PROFILE}" == "mullvad" ]]
+	[[ "${SERVICES}" == "exit" ]]
+	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
 }
 
 @test "load_guest_config:: defaults exit to false and skips frigate when absent" {

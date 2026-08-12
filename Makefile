@@ -1,6 +1,8 @@
 SHELLCHECK ?= shellcheck
 SHFMT ?= shfmt
 BATS ?= bats
+BATS_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
+BATS_COMMAND := $(BATS) --timing --verbose-run --formatter pretty --jobs $(BATS_JOBS) --no-parallelize-within-files
 BZ := ./scripts/bin/blue-zone.sh
 ARGS ?=
 VMID ?= 100
@@ -39,7 +41,7 @@ lint:
 	@$(SHELLCHECK) $(SHELL_FILES)
 
 test:
-	@$(BATS) --timing --verbose-run $(SHELL_TEST_FILES)
+	@$(BATS_COMMAND) $(SHELL_TEST_FILES)
 
 run:
 	@$(BZ) $(ARGS)

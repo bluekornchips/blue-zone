@@ -130,7 +130,7 @@ EOF
 	grep -Fq -- '--hostname=custom' "${FAKE_ROOT}/pct.log"
 }
 
-@test "tailscale::attach_devices passes only tun" {
+@test "tailscale::attach_devices maps the TUN device without nesting" {
 	SERVICES="exit"
 	export SERVICES
 

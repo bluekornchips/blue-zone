@@ -109,7 +109,7 @@ Durable state lives only on a host bind mount under
 `/var/lib/blue-zone/guests/<vmid>/<profile>`. Current modules:
 
 - LM Studio mounts to `/root/.lmstudio`
-- Tailscale mounts to `/var/lib/tailscale`
+- Tailscale and Mullvad mount to `/var/lib/tailscale`
 - Syncthing mounts to `/var/lib/syncthing`
 
 Preflight validates profile, bridge, ostemplate, rootfs size, static network,
@@ -196,10 +196,15 @@ with that service's project directory so a guest `secrets.env` beside the
 compose file is loaded. Make targets call this CLI and do not parse private
 config themselves.
 
-Tailscale stays on the dedicated LXC profile for exit-node and LAN subnet
-routing. It is not installed into OPNsense by this tool. Host Tailscale from
-`proxmox setup` is for host identity only, SSH and notifications over the
-tailnet, not LAN routing or service Serve.
+Tailscale stays on its dedicated LXC profile for exit-node and LAN subnet
+routing. The separate Mullvad LXC profile composes Tailscale with an
+operator-generated WireGuard config from an existing Mullvad account. Policy
+routing sends only forwarded exit traffic through Mullvad and leaves
+CT/Tailscale control traffic on the normal gateway. blue-zone does not use
+Tailscale's billed Mullvad add-on. Tailscale is not installed into OPNsense by
+this tool. Host Tailscale from `proxmox setup` is for host identity only, SSH
+and notifications over the tailnet, not LAN routing or service Serve. See
+[docs/guests/mullvad.md](guests/mullvad.md) for the Mullvad runbook.
 
 ## Backups
 

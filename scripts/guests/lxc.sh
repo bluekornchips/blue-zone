@@ -17,10 +17,19 @@
 guest_lxc_source_profile() {
 	local profile="$1"
 	local profile_lib="${REPO_ROOT}/scripts/guests/lxc/${profile}.sh"
+	local tailscale_lib="${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
 
 	if [[ ! -f "${profile_lib}" ]]; then
 		echo "guest_lxc_source_profile:: missing ${profile_lib}" >&2
 		return 1
+	fi
+	if [[ "${profile}" == "mullvad" ]]; then
+		if [[ ! -f "${tailscale_lib}" ]]; then
+			echo "guest_lxc_source_profile:: missing ${tailscale_lib}" >&2
+			return 1
+		fi
+		# shellcheck disable=SC1090
+		source "${tailscale_lib}" || return 1
 	fi
 	# shellcheck disable=SC1090
 	source "${profile_lib}" || return 1
@@ -111,7 +120,11 @@ guest_lxc_provision_env() {
 
 # Append LXC remote provision modules to GUEST_PROVISION_FILES.
 # Bundles only the selected profile module plus shared provision scripts.
+# Mullvad composes the Tailscale module and is bundled after that dependency.
 guest_lxc_provision_files() {
+	if [[ "${LXC_PROFILE}" == "mullvad" ]]; then
+		GUEST_PROVISION_FILES+=("${REPO_ROOT}/scripts/guests/lxc/tailscale.sh")
+	fi
 	GUEST_PROVISION_FILES+=(
 		"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
 		"${REPO_ROOT}/scripts/guests/lxc/provision-preflight.sh"

@@ -10,6 +10,8 @@ Supported guest profiles:
 - Unprivileged Tailscale LXC exit node and LAN subnet router, example VMID 101
 - Unprivileged NVIDIA LM Studio LXC, example VMID 102
 - Unprivileged Syncthing LXC sync hub, example VMID 103
+- Unprivileged [bring-your-own Mullvad](docs/guests/mullvad.md) LXC exit node,
+  example VMID 104
 - Rebuildable OPNsense router from a golden template, example VMID 200
 
 Operator walkthroughs for those profiles live in

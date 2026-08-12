@@ -16,12 +16,14 @@ labels only.
 | Tailscale LXC   | [examples/guests/tailscale](../examples/guests/tailscale) | 101         |
 | LM Studio LXC   | [examples/guests/lmstudio](../examples/guests/lmstudio)   | 102         |
 | Syncthing LXC   | [examples/guests/syncthing](../examples/guests/syncthing) | 103         |
+| Mullvad LXC     | [examples/guests/mullvad](../examples/guests/mullvad)     | 104         |
 | OPNsense        | [examples/guests/opnsense](../examples/guests/opnsense)   | 200         |
 
 ## Guides
 
 - [Debian services and Frigate](guests/debian.md)
 - [Tailscale exit node and LAN routes](guests/tailscale.md)
+- [Bring-your-own Mullvad WireGuard](guests/mullvad.md)
 - [LM Studio with shared NVIDIA GPU](guests/lmstudio.md)
 - [Syncthing sync hub](guests/syncthing.md)
 - [OPNsense rebuildable router](guests/opnsense.md)

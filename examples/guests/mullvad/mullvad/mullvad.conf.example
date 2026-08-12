@@ -1,0 +1,10 @@
+# Generate the real mullvad.conf with Mullvad's WireGuard config generator.
+# Select one relay, IPv4, and the kill switch. Do not commit the real file.
+[Interface]
+PrivateKey = CHANGEME
+Address = 10.64.0.2/32
+
+[Peer]
+PublicKey = CHANGEME
+AllowedIPs = 0.0.0.0/0
+Endpoint = 203.0.113.10:51820
