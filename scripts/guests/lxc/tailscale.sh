@@ -44,7 +44,6 @@ tailscale_resource_defaults() {
 tailscale_parse_config() {
 	local config="$1"
 	local services_type
-
 	services_type="$(jq -er '(.services // {}) | type' "${config}")" || return 1
 	if [[ "${services_type}" != "object" ]]; then
 		echo "load_guest_config:: services must be an object" >&2
@@ -97,14 +96,14 @@ tailscale_parse_config() {
 # Return 0 when the comma-separated services list contains the named service.
 # Matches a bare name or a name with a colon suffix, such as frigate:100.
 # Stays local to this module because the remote provision bundle ships without
-# scripts/lib/validate.sh, so csv_contains is not available on the node.
+# scripts/lib/validate.sh.
 _tailscale_has_service() {
 	local services="$1"
 	local want="$2"
-	local entries
-	local entry
+	local entries=()
 
 	IFS=, read -ra entries <<<"${services}"
+	local entry
 	for entry in "${entries[@]}"; do
 		if [[ "${entry}" == "${want}" || "${entry}" == "${want}:"* ]]; then
 			return 0
@@ -114,12 +113,27 @@ _tailscale_has_service() {
 	return 1
 }
 
+# Sets the guest mount target for the Tailscale state directory.
+#
+# Side Effects:
+# - Sets MOUNT_TARGET
+#
+# Returns:
+# - 0 always
 tailscale_set_mount_target() {
 	MOUNT_TARGET="/var/lib/tailscale"
 
 	return 0
 }
 
+# Sets the owner and mode of the Tailscale state path for the unprivileged CT.
+#
+# Side Effects:
+# - Changes the owner and mode of LXC_STATE_PATH
+#
+# Returns:
+# - 0 when both changes succeed
+# - 1 otherwise
 tailscale_prepare_state() {
 	chown --no-dereference 100000:100000 "${LXC_STATE_PATH}" || return 1
 	chmod 0750 "${LXC_STATE_PATH}" || return 1
@@ -127,16 +141,17 @@ tailscale_prepare_state() {
 	return 0
 }
 
-# Append tailscale-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
+# Append tailscale KEY=VAL entries on the workstation: TS_AUTHKEY goes to
+# GUEST_PROVISION_SECRETS, the rest to GUEST_PROVISION_ENV.
 #
-# When services includes frigate:<vmid>, Serve targets that guest's LAN IP from
-# guests/<vmid>/config.json on the default Frigate port.
+# When services includes frigate:VMID, Serve targets that guest's LAN IP from
+# guests/VMID/config.json on the default Frigate port.
 #
 # Reads environment:
 # - SERVICES, FRIGATE_VMID, TS_AUTHKEY, TS_EXTRA_ARGS, LAN_CIDR
 #
 # Side Effects:
-# - Appends to GUEST_PROVISION_ENV
+# - Appends to GUEST_PROVISION_SECRETS and GUEST_PROVISION_ENV
 #
 # Returns:
 # - 0 on success
@@ -150,8 +165,8 @@ tailscale_provision_env() {
 		frigate_target="${frigate_ip}:${DEFAULT_FRIGATE_PORT}"
 	fi
 
+	GUEST_PROVISION_SECRETS+=("TS_AUTHKEY=${TS_AUTHKEY:-}")
 	GUEST_PROVISION_ENV+=(
-		"TS_AUTHKEY=${TS_AUTHKEY:-}"
 		"TS_EXTRA_ARGS=${TS_EXTRA_ARGS:-}"
 		"SERVICES=${SERVICES:-}"
 		"LAN_CIDR=${LAN_CIDR:-}"
@@ -161,6 +176,11 @@ tailscale_provision_env() {
 	return 0
 }
 
+# Checks the host TUN device and the Tailscale settings required by the selected services.
+#
+# Returns:
+# - 0 when every required setting is present
+# - 1 otherwise
 tailscale_preflight() {
 	if [[ ! -e "${HOST_DEV_ROOT:-}/dev/net/tun" ]]; then
 		echo "tailscale_preflight:: /dev/net/tun is missing on the host" >&2
@@ -182,6 +202,14 @@ tailscale_preflight() {
 	return 0
 }
 
+# Maps the TUN device into the CT.
+#
+# Side Effects:
+# - Sets the dev0 entry of the CT with pct set
+#
+# Returns:
+# - 0 when the device is mapped
+# - 1 when pct set fails
 tailscale_attach_devices() {
 	pct set "${VMID}" --dev0 /dev/net/tun || return 1
 
@@ -217,16 +245,40 @@ install_tailscale_apt_guest() {
 		-o "${key_temp}" || return 1
 	chmod 0644 "${key_temp}" || return 1
 	mv "${key_temp}" "${APT_KEYRINGS_DIR}/tailscale-archive-keyring.gpg" || return 1
-	cat >"${APT_SOURCES_DIR}/tailscale.list" <<SRC
+	local list_temp
+	list_temp="$(mktemp "${APT_SOURCES_DIR}/tailscale.list.XXXXXX")" || return 1
+	if ! cat >"${list_temp}" <<SRC
 deb [signed-by=${APT_KEYRINGS_DIR}/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian ${VERSION_CODENAME} main
 SRC
+	then
+		rm -f "${list_temp}"
+		return 1
+	fi
+
+	mv -f "${list_temp}" "${APT_SOURCES_DIR}/tailscale.list" || {
+		rm -f "${list_temp}"
+		return 1
+	}
+
 	apt-get update -qq || return 1
 	apt-get install -y -qq tailscale || return 1
 	mkdir -p /var/lib/tailscale /etc/sysctl.d || return 1
-	cat >/etc/sysctl.d/99-blue-zone-tailscale.conf <<EOF
+	local sysctl_temp
+	sysctl_temp="$(mktemp /etc/sysctl.d/99-blue-zone-tailscale.conf.XXXXXX)" || return 1
+	if ! cat >"${sysctl_temp}" <<EOF
 net.ipv4.ip_forward=1
 net.ipv6.conf.all.forwarding=1
 EOF
+	then
+		rm -f "${sysctl_temp}"
+		return 1
+	fi
+
+	mv -f "${sysctl_temp}" /etc/sysctl.d/99-blue-zone-tailscale.conf || {
+		rm -f "${sysctl_temp}"
+		return 1
+	}
+
 	# Load only this drop-in; avoid sysctl --system which reloads every file.
 	sysctl -p /etc/sysctl.d/99-blue-zone-tailscale.conf >/dev/null || return 1
 	systemctl enable --now tailscaled || return 1
@@ -234,6 +286,14 @@ EOF
 	return 0
 }
 
+# Installs Tailscale inside the CT from the Tailscale apt repository.
+#
+# Side Effects:
+# - Writes the apt keyring, apt source list, and IP forwarding sysctl drop-in inside the CT
+# - Installs the tailscale package and enables tailscaled inside the CT
+#
+# Returns:
+# - Status of the pct exec call
 install_tailscale_apt() {
 	pct exec "${VMID}" -- env \
 		APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR}" \
@@ -244,10 +304,15 @@ install_tailscale_apt() {
 	return $?
 }
 
-# Bring Tailscale up with auth key, optional exit-node args, and TS_EXTRA_ARGS.
+# Bring Tailscale up with the auth key from a 0600 file, plus exit-node args
+# and TS_EXTRA_ARGS. The key reaches the CT through pct push, never argv.
+#
+# Side Effects:
+# - Writes the key to a local 0600 temp file and removes it before returning
+# - Pushes the key to a 0600 file in the CT, which the CT shell removes on exit
 #
 # Reads environment:
-# - TS_AUTHKEY
+# - VMID, TS_AUTHKEY
 # - SERVICES, LAN_CIDR
 # - TS_EXTRA_ARGS as a single string that is word-split into a safe argv array
 #   on the remote side via bash -c and quoted expansion of each element
@@ -257,22 +322,39 @@ install_tailscale_apt() {
 # - 1 on failure
 bring_up_tailscale() {
 	local quoted_extras=""
-	local arg
 	local extras="${TS_EXTRA_ARGS:-}"
+	local key_path="/run/blue-zone-tailscale-authkey"
 
 	if _tailscale_has_service "${SERVICES}" "exit"; then
 		extras="--advertise-exit-node --advertise-routes=${LAN_CIDR} --advertise-tags=tag:exit ${extras}"
 	fi
-	# Intentionally word-split operator-supplied args, then requote each with %q.
-	# shellcheck disable=SC2086
-	for arg in ${extras}; do
+
+	local extra_args=()
+	read -ra extra_args <<<"${extras}"
+	local arg
+	for arg in "${extra_args[@]}"; do
 		printf -v quoted_extras '%s %q' "${quoted_extras}" "${arg}"
 	done
 
-	pct exec "${VMID}" -- env TS_AUTHKEY="${TS_AUTHKEY}" bash -c "
+	local key_file
+	key_file="$(mktemp "${TMPDIR:-/tmp}/blue-zone-ts-authkey.XXXXXX")" || return 1
+	printf '%s\n' "${TS_AUTHKEY}" >"${key_file}" || {
+		rm -f "${key_file}"
+		return 1
+	}
+
+	pct push "${VMID}" "${key_file}" "${key_path}" --perms 0600 || {
+		rm -f "${key_file}"
+		return 1
+	}
+
+	rm -f "${key_file}"
+
+	pct exec "${VMID}" -- bash -c "
 set -euo pipefail
+trap 'rm -f ${key_path}' EXIT
 # quoted_extras is produced by printf %q for each operator arg.
-tailscale up --auth-key=\"\${TS_AUTHKEY}\" --accept-routes=false ${quoted_extras}
+tailscale up --auth-key=file:${key_path} --accept-routes=false ${quoted_extras}
 tailscale status >/dev/null
 "
 
@@ -297,14 +379,24 @@ configure_frigate_serve() {
 	return 0
 }
 
+# Run each Tailscale bootstrap step that has no completion record.
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
 tailscale_bootstrap() {
-	install_tailscale_apt || return 1
-	bring_up_tailscale || return 1
-	configure_frigate_serve || return 1
+	bootstrap_step tailscale_apt install_tailscale_apt || return 1
+	bootstrap_step tailscale_up bring_up_tailscale || return 1
+	bootstrap_step tailscale_serve configure_frigate_serve || return 1
 
 	return 0
 }
 
+# Checks that an existing Tailscale CT has an active tailscaled and a working tailscale status, plus Serve when frigate is enabled.
+#
+# Returns:
+# - 0 when the CT is healthy
+# - 1 when the CT needs a rebuild
 tailscale_health() {
 	if ! pct exec "${VMID}" -- systemctl is-active --quiet tailscaled; then
 		echo "tailscale_health:: existing CT is unhealthy; rebuild it with --force" >&2

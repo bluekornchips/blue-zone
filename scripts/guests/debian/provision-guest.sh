@@ -21,6 +21,15 @@ SNIPPET_STORAGE="${SNIPPET_STORAGE-}"
 WAIT_IP_SECONDS="${WAIT_IP_SECONDS-}"
 WAIT_IP_SLEEP="${WAIT_IP_SLEEP-}"
 
+# Writes the cloud-init vendor snippet for the guest and records it in the cleanup journal.
+#
+# Side Effects:
+# - Creates SNIPPETS_DIR and writes the vendor snippet
+# - Adds a snippet entry to the cleanup journal
+#
+# Returns:
+# - 0 when the snippet is written
+# - 1 otherwise
 ensure_agent_vendor() {
 	mkdir -p "${SNIPPETS_DIR}" || return 1
 	journal_record snippet
@@ -29,6 +38,17 @@ ensure_agent_vendor() {
 	return 0
 }
 
+# Starts a managed VM, or clones the template into a new guest.
+#
+# Outputs:
+# - CREATED_GUEST=true on stdout after a clone
+#
+# Side Effects:
+# - Clones the template with qm clone when the guest is absent
+#
+# Returns:
+# - 0 when the guest is running or cloned
+# - 1 otherwise
 ensure_guest() {
 	if [[ "${GUEST_EXISTS}" == "true" ]]; then
 		proxmox_ensure_running qm "${VMID}" || return 1
@@ -37,13 +57,15 @@ ensure_guest() {
 	fi
 
 	echo "ensure_guest:: clone managed guest ${VMID}"
-	qm clone "${TEMPLATE_ID}" "${VMID}" --name "${NAME}" || return 1
+	# Journal before clone so a clone that dies midway is rolled back.
 	journal_record guest
+	qm clone "${TEMPLATE_ID}" "${VMID}" --name "${NAME}" || return 1
+	printf 'CREATED_GUEST=true\n'
 	qm_apply_base_settings "${VMID}" || return 1
 	qm set "${VMID}" --ciuser "${DEFAULT_GUEST_USER}" || return 1
 	local sshkeys_file
-	local pubkey
 	sshkeys_file="$(mktemp "${TMPDIR:-/tmp}/blue-zone-sshkeys.XXXXXX")" || return 1
+	local pubkey
 	pubkey="$(printf '%s' "${PUBKEY_BASE64}" | base64 -d)" || {
 		rm -f "${sshkeys_file}"
 		return 1
@@ -87,16 +109,24 @@ guest_ipv4_from_interfaces() {
 	' | head -n 1
 }
 
+# Waits for the guest agent to report an IPv4 address.
+#
+# Outputs:
+# - GUEST_IP=<address> on stdout when an address is found
+#
+# Returns:
+# - 0 when an address is found
+# - 1 when the wait times out
 wait_ip() {
 	local deadline=$((SECONDS + WAIT_IP_SECONDS))
 	local attempt=0
-	local output
-	local guest_ip
 
 	while ((SECONDS < deadline)); do
 		attempt=$((attempt + 1))
+		local output
 		output="$(qm guest cmd "${VMID}" network-get-interfaces 2>/dev/null)" || output=""
 		if [[ -n "${output}" ]]; then
+			local guest_ip
 			guest_ip="$(printf '%s\n' "${output}" | guest_ipv4_from_interfaces)" || guest_ip=""
 			if [[ -n "${guest_ip}" ]]; then
 				printf 'GUEST_IP=%s\n' "${guest_ip}"

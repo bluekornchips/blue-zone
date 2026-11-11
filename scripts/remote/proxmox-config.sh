@@ -21,12 +21,10 @@ VM_CONFIG_RESULT="${VM_CONFIG_RESULT-}"
 config_value() {
 	local config="$1"
 	local key="$2"
-	local current_key
 	local line
-
 	while IFS= read -r line; do
 		[[ "${line}" == *": "* ]] || continue
-		current_key="${line%%: *}"
+		local current_key="${line%%: *}"
 		if [[ "${current_key}" == "${key}" ]]; then
 			printf '%s\n' "${line#*: }"
 			return 0
@@ -93,10 +91,10 @@ config_agent_enabled() {
 read_proxmox_config() {
 	local backend="$1"
 	local vmid="$2"
-	local output
 	local status=0
 	local label="VMID"
 
+	local output
 	case "${backend}" in
 	qm)
 		output="$(qm config "${vmid}" 2>&1)" || status=$?
@@ -130,12 +128,6 @@ read_proxmox_config() {
 	esac
 }
 
-read_vm_config() {
-	read_proxmox_config qm "$1"
-
-	return $?
-}
-
 # Parse qm or pct status into a single state token.
 #
 # Inputs:
@@ -151,10 +143,10 @@ read_vm_config() {
 proxmox_status_state() {
 	local backend="$1"
 	local vmid="$2"
-	local output
-	local label
-	local state
+	local label=""
+	local state=""
 
+	local output
 	case "${backend}" in
 	qm)
 		output="$(qm status "${vmid}")" || return 1
@@ -174,6 +166,17 @@ proxmox_status_state() {
 	return 0
 }
 
+# Prints the QEMU guest state for one VMID.
+#
+# Inputs:
+# - $1: VMID
+#
+# Outputs:
+# - Guest state on stdout
+#
+# Returns:
+# - 0 when the state is printed
+# - 1 otherwise
 qm_status_state() {
 	proxmox_status_state qm "$1"
 
@@ -193,7 +196,6 @@ assert_managed_and_not_template() {
 	local config="$1"
 	local prefix="${2:-assert_managed_and_not_template}"
 	local template
-
 	template="$(config_value "${config}" template)"
 	if [[ "${template}" == "1" ]]; then
 		echo "${prefix}:: refusing template" >&2
@@ -224,7 +226,6 @@ assert_expected_name() {
 	local name_key="${3:-name}"
 	local prefix="${4:-assert_expected_name}"
 	local current_name
-
 	current_name="$(config_value "${config}" "${name_key}")"
 	if [[ "${current_name}" != "${expected_name}" ]]; then
 		echo "${prefix}:: refusing guest with unexpected ${name_key}" >&2
@@ -334,7 +335,6 @@ proxmox_ensure_running() {
 	local backend="$1"
 	local vmid="$2"
 	local state
-
 	state="$(proxmox_status_state "${backend}" "${vmid}")" || return 1
 	if [[ "${state}" == "running" ]]; then
 		return 0
@@ -398,7 +398,7 @@ preflight_load_template() {
 	local vmid="$1"
 	local status=0
 
-	read_vm_config "${vmid}" || status=$?
+	read_proxmox_config qm "${vmid}" || status=$?
 	if [[ "${status}" -eq 0 ]]; then
 		TEMPLATE_EXISTS="true"
 		TEMPLATE_CONFIG="${VM_CONFIG_RESULT}"
@@ -470,7 +470,6 @@ proxmox_stop_guest() {
 	local backend="$1"
 	local vmid="$2"
 	local prefix="${3:-proxmox_stop_guest}"
-	local state
 
 	case "${backend}" in
 	qm)
@@ -489,6 +488,7 @@ proxmox_stop_guest() {
 		;;
 	esac
 
+	local state
 	state="$(proxmox_status_state "${backend}" "${vmid}")" || {
 		echo "${prefix}:: failed to query state after stop failure" >&2
 		return 1

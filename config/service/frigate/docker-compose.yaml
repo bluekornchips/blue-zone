@@ -7,11 +7,6 @@ services:
     shm_size: "512mb"
     env_file:
       - secrets.env
-    environment:
-      FRIGATE_CAMERA_1_URL: "${FRIGATE_CAMERA_1_URL:-}"
-      FRIGATE_CAMERA_1_SUB_URL: "${FRIGATE_CAMERA_1_SUB_URL:-}"
-      FRIGATE_CAMERA_2_URL: "${FRIGATE_CAMERA_2_URL:-}"
-      FRIGATE_CAMERA_2_SUB_URL: "${FRIGATE_CAMERA_2_SUB_URL:-}"
     volumes:
       - /opt/blue-zone/data/frigate/config:/config
       - /opt/blue-zone/data/frigate/media:/media/frigate

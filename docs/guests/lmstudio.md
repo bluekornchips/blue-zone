@@ -12,7 +12,7 @@ creates an unprivileged CT, binds host state from
 `/var/lib/blue-zone/guests/<vmid>/lmstudio` to `/root/.lmstudio`, passes only
 discovered `/dev/nvidia*` nodes, installs matching NVIDIA userspace inside the
 CT, then installs headless LM Studio llmster under systemd with the llama.cpp
-runtime. The API listens on `0.0.0.0:1234` inside the CT so the guest LAN IP
+runtime. The API listens on the guest static IPv4 at port 1234 inside the CT so the guest LAN IP
 is reachable.
 
 ```bash
@@ -30,9 +30,8 @@ hosts can dial the CT IP. Headless llmster has no server-side API auth from
 the CLI yet; the firewall allowlist is the real gate.
 
 Pick a GGUF that fits host GPU memory. Model blobs stay on the host bind mount and are
-omitted from default backups. `--force` rebuilds the disposable root and leaves
-model state in place. Use `--force` after the API bind change so the systemd
-unit rewrites on an existing CT.
+omitted from default backups. `--force` rebuilds the disposable root, reruns
+bootstrap, and leaves model state in place.
 
 ## Load a tool-capable model
 
@@ -40,7 +39,7 @@ Coder GGUFs often dump tool JSON in `content` instead of native `tool_calls`.
 Use an Instruct GGUF that LM Studio can parse into `tool_calls`. Proven path:
 
 ```bash
-ssh lmstudio-node
+ssh -F "${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}/ssh/config" lmstudio-node
 export PATH="/root/.lmstudio/bin:$PATH"
 lms get -y --gguf 'https://huggingface.co/lmstudio-community/Qwen2.5-7B-Instruct-GGUF'
 lms unload --all

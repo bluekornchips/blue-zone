@@ -1,5 +1,8 @@
 #!/usr/bin/env bats
 
+# Each @test runs in its own process, so SC2031 reports globals that another test sets.
+# shellcheck disable=SC2031
+
 setup_file() {
 	load ../../helpers.sh
 	_setup_file
@@ -152,11 +155,10 @@ EOF
   "gateway": "203.0.113.1"
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/syncthing"
-	# shellcheck disable=SC2031
 	printf 'SYNCTHING_GUI_PASSWORD=secret\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/syncthing/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/syncthing/secrets.env"
 
 	load_guest_config 100
 	[[ "${GUEST_TYPE}" == "lxc" ]]
@@ -199,11 +201,10 @@ EOF
   "state_path": "/var/lib/blue-zone/guests/100/tailscale"
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	load_guest_config 100
 	[[ "${LXC_PROFILE}" == "tailscale" ]]
@@ -231,11 +232,10 @@ EOF
   }
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	load_guest_config 100
 	[[ "${SERVICES}" == "exit,frigate:200" ]]
@@ -261,6 +261,7 @@ EOF
 	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/mullvad/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/mullvad/secrets.env"
 
 	load_guest_config 100
 	[[ "${LXC_PROFILE}" == "mullvad" ]]
@@ -282,11 +283,10 @@ EOF
   "services": {}
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	load_guest_config 100
 	[[ "${SERVICES}" == "" ]]
@@ -308,11 +308,10 @@ EOF
   "services": ["exit", "frigate"]
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
@@ -335,11 +334,10 @@ EOF
   }
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
@@ -362,11 +360,10 @@ EOF
   }
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
@@ -374,9 +371,7 @@ EOF
 }
 
 @test "guest_lan_ip:: returns the guest LAN address without CIDR" {
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/200"
-	# shellcheck disable=SC2031
 	cat >"${BLUE_ZONE_HOME}/guests/200/config.json" <<'EOF'
 {
   "type": "debian",
@@ -414,16 +409,16 @@ EOF
   }
 }
 EOF
-	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
-	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
 		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
 
 	run load_guest_config 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unsupported service"* ]]
 }
+
 @test "load_guest_config:: requires two nics for opnsense" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
@@ -483,7 +478,7 @@ EOF
 }
 
 @test "load_guest_config:: rejects SSH aliases without HostName" {
-	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+	cat >"${HOME}/.ssh/config" <<'EOF'
 Host bare-alias
   User root
 EOF
@@ -495,12 +490,9 @@ EOF
 	[[ "${output}" == *"HostName"* ]]
 }
 
-@test "load_guest_config:: writes a guest Host block when ip is set and alias is missing" {
-	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
-Host test-pve
-  HostName 203.0.113.10
-  User root
-EOF
+@test "load_guest_config:: writes a guest Host block to the derived config only" {
+	local operator_before
+	operator_before="$(cat "${HOME}/.ssh/config")"
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "debian",
@@ -513,9 +505,50 @@ EOF
 
 	run load_guest_config 100
 	[[ "${status}" -eq 0 ]]
-	grep -q '# BEGIN blue-zone guest fresh-guest' "${BLUE_ZONE_SSH_CONFIG}"
-	grep -q 'HostName 203.0.113.88' "${BLUE_ZONE_SSH_CONFIG}"
+	grep -Fxq 'Host fresh-guest' "${BLUE_ZONE_HOME}/ssh/config"
+	grep -Fxq '  HostName 203.0.113.88' "${BLUE_ZONE_HOME}/ssh/config"
+	[[ "$(cat "${HOME}/.ssh/config")" == "${operator_before}" ]]
 	[[ "$(ssh_config_hostname fresh-guest)" == "203.0.113.88" ]]
+}
+
+@test "load_guest_config:: does not create the lab key" {
+	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519" "${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
+
+	run load_guest_config 100
+	[[ "${status}" -eq 0 ]]
+	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
+	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
+}
+
+@test "load_secrets_env:: rejects a file that is not mode 0600" {
+	local secrets="${BATS_TEST_TMPDIR}/secrets.env"
+	printf 'SMTP_PASSWORD=real-secret\n' >"${secrets}"
+	chmod 0644 "${secrets}"
+
+	run load_secrets_env "${secrets}"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"must be mode 0600"* ]]
+}
+
+@test "load_secrets_env:: exports values literally without running command substitution" {
+	local marker="${BATS_TEST_TMPDIR}/marker"
+	local secrets="${BATS_TEST_TMPDIR}/secrets.env"
+	printf 'PLAIN=plain-value\nSUBST=$(touch %s)\nTICK=`touch %s`\n' "${marker}" "${marker}" >"${secrets}"
+	chmod 0600 "${secrets}"
+
+	load_secrets_env "${secrets}"
+	[[ "${PLAIN}" == "plain-value" ]]
+	[[ "${SUBST}" == "\$(touch ${marker})" ]]
+	[[ "${TICK}" == "\`touch ${marker}\`" ]]
+	[[ ! -e "${marker}" ]]
+}
+
+@test "sha256_file:: prints the SHA-256 digest of the file contents" {
+	printf 'hello\n' >"${BATS_TEST_TMPDIR}/digest.txt"
+
+	run sha256_file "${BATS_TEST_TMPDIR}/digest.txt"
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03" ]]
 }
 
 @test "remote_ssh:: passes exact SSH option arguments with config file" {
@@ -524,8 +557,6 @@ EOF
 printf '<%s>\n' "$@"
 EOF
 	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
-	# shellcheck disable=SC2031
-	export PATH="${FAKE_ROOT}/bin:${PATH}"
 
 	run remote_ssh "root" "test-guest" printf '%s' "two words"
 	[[ "${status}" -eq 0 ]]
@@ -535,45 +566,17 @@ EOF
 		-o \
 		BatchMode=yes \
 		-o \
-		ConnectTimeout=5 \
+		ConnectTimeout=10 \
+		-o \
+		StrictHostKeyChecking=accept-new \
+		-F \
+		"${BLUE_ZONE_HOME}/ssh/config" \
 		-i \
 		"${key_path}" \
-		-F \
-		"${BLUE_ZONE_SSH_CONFIG}" \
 		-l \
 		root \
 		test-guest \
 		"$(remote_shell_cmd printf '%s' "two words")")"
-	[[ "${output}" == "${expected}" ]]
-}
-
-@test "remote_ssh:: uses accept-new without config file" {
-	_setup_fake_root
-	_write_fake_bin ssh <<'EOF'
-printf '<%s>\n' "$@"
-EOF
-	unset BLUE_ZONE_SSH_CONFIG
-	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
-	# shellcheck disable=SC2031
-	export PATH="${FAKE_ROOT}/bin:${PATH}"
-
-	run remote_ssh "root" "test-guest" true
-	[[ "${status}" -eq 0 ]]
-	local expected
-	expected="$(printf '<%s>\n' \
-		-n \
-		-o \
-		BatchMode=yes \
-		-o \
-		ConnectTimeout=5 \
-		-i \
-		"${key_path}" \
-		-o \
-		StrictHostKeyChecking=accept-new \
-		-l \
-		root \
-		test-guest \
-		true)"
 	[[ "${output}" == "${expected}" ]]
 }
 
@@ -582,10 +585,7 @@ EOF
 	_write_fake_bin ssh <<'EOF'
 printf '<%s>\n' "$@"
 EOF
-	unset BLUE_ZONE_SSH_CONFIG
 	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
-	# shellcheck disable=SC2031
-	export PATH="${FAKE_ROOT}/bin:${PATH}"
 
 	run remote_ssh_tty "root" "test-guest" true
 	[[ "${status}" -eq 0 ]]
@@ -596,11 +596,13 @@ EOF
 		-o \
 		BatchMode=yes \
 		-o \
-		ConnectTimeout=5 \
-		-i \
-		"${key_path}" \
+		ConnectTimeout=10 \
 		-o \
 		StrictHostKeyChecking=accept-new \
+		-F \
+		"${BLUE_ZONE_HOME}/ssh/config" \
+		-i \
+		"${key_path}" \
 		-l \
 		root \
 		test-guest \
@@ -609,10 +611,8 @@ EOF
 }
 
 @test "services:: install list matches the on-disk service directories" {
-	run list_install_services
-	[[ "${status}" -eq 0 ]]
 	local supported
-	supported="$(printf '%s\n' "${lines[@]}" | LC_ALL=C sort)"
+	supported="$(printf '%s\n' "${SUPPORTED_INSTALL_SERVICES[@]}" | LC_ALL=C sort)"
 
 	local on_disk
 	on_disk="$(cd "${REPO_ROOT}/config/service" && printf '%s\n' */ | sed 's:/$::' | LC_ALL=C sort)"
@@ -623,11 +623,8 @@ EOF
 	[[ "${BLUE_ZONE_INTEGRATION:-}" == "1" ]] || skip "set BLUE_ZONE_INTEGRATION=1"
 	command -v docker >/dev/null 2>&1 || skip "docker not available"
 
-	run list_install_services
-	[[ "${status}" -eq 0 ]]
-
 	local service
-	for service in "${lines[@]}"; do
+	for service in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
 		run docker compose -f "${REPO_ROOT}/config/service/${service}/docker-compose.yaml" config --services
 		[[ "${status}" -eq 0 ]]
 		[[ "${output}" == "${service}" ]]

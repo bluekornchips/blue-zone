@@ -14,6 +14,13 @@ WAIT_AGENT_SLEEP="${WAIT_AGENT_SLEEP:-5}"
 RESTORE_WORK=""
 RESTORE_ISO=""
 
+# Removes the restore work directory when it is set.
+#
+# Side Effects:
+# - Deletes RESTORE_WORK when it is set
+#
+# Returns:
+# - 0 always
 cleanup_restore_temps() {
 	if [[ -n "${RESTORE_WORK}" ]]; then
 		rm -rf "${RESTORE_WORK}"
@@ -28,6 +35,11 @@ cleanup_restore_temps() {
 	return 0
 }
 
+# Waits up to WAIT_AGENT_SECONDS for the guest agent to answer a ping.
+#
+# Returns:
+# - 0 when the agent answers
+# - 1 when the wait times out
 wait_guest_agent() {
 	local deadline=$((SECONDS + WAIT_AGENT_SECONDS))
 	while ((SECONDS < deadline)); do

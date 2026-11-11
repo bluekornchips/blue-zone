@@ -40,7 +40,6 @@ guest_lxc_source_profile() {
 # Parse and validate LXC-only guest config.
 guest_lxc_parse_config() {
 	local config="$1"
-	local fn
 
 	GUEST_CONFIG_LXC_PROFILE="$(jq -er '(.profile // "") | select(type == "string")' "${config}")" || return 1
 	GUEST_CONFIG_LXC_BRIDGE="$(jq -er '(.bridge // "") | select(type == "string")' "${config}")" || return 1
@@ -50,7 +49,7 @@ guest_lxc_parse_config() {
 	validate_lxc_profile "${GUEST_CONFIG_LXC_PROFILE}" || return 1
 
 	guest_lxc_source_profile "${GUEST_CONFIG_LXC_PROFILE}" || return 1
-	fn="${GUEST_CONFIG_LXC_PROFILE}_resource_defaults"
+	local fn="${GUEST_CONFIG_LXC_PROFILE}_resource_defaults"
 	if ! declare -F "${fn}" >/dev/null 2>&1; then
 		echo "load_guest_config:: missing ${fn}" >&2
 		return 1
@@ -84,6 +83,13 @@ guest_lxc_parse_config() {
 	return 0
 }
 
+# Prints the dry-run notes for the LXC profile, state path, and template.
+#
+# Outputs:
+# - Dry-run notes on stdout
+#
+# Returns:
+# - 0 always
 guest_lxc_dry_run_notes() {
 	echo "run_guest:: dry-run; profile ${LXC_PROFILE}, bridge ${LXC_BRIDGE}"
 	echo "run_guest:: dry-run; persistent state ${LXC_STATE_PATH}"
@@ -96,8 +102,6 @@ guest_lxc_dry_run_notes() {
 # Profile secrets come from <profile>_provision_env in the profile module.
 guest_lxc_provision_env() {
 	local pubkey_b64
-	local fn
-
 	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
 	GUEST_PROVISION_ENV+=(
 		"PUBKEY_BASE64=${pubkey_b64}"
@@ -108,7 +112,7 @@ guest_lxc_provision_env() {
 		"LXC_ROOTFS_GB=${LXC_ROOTFS_GB:-}"
 	)
 	guest_lxc_source_profile "${LXC_PROFILE}" || return 1
-	fn="${LXC_PROFILE}_provision_env"
+	local fn="${LXC_PROFILE}_provision_env"
 	if ! declare -F "${fn}" >/dev/null 2>&1; then
 		echo "guest_lxc_provision_env:: missing ${fn}" >&2
 		return 1
@@ -146,6 +150,11 @@ guest_lxc_remote_args() {
 	return 0
 }
 
+# Waits for the LXC guest to accept SSH and prints its ready message.
+#
+# Returns:
+# - 0 when the guest accepts SSH
+# - 1 otherwise
 guest_lxc_post_provision() {
 	echo "run_guest:: provision finished for LXC SSH alias ${GUEST_NAME}"
 	guest_wait_ssh_ready "${GUEST_NAME}" || return 1
@@ -168,7 +177,6 @@ guest_lxc_post_provision() {
 guest_lxc_power() {
 	local action="$1"
 	local verb
-
 	case "${action}" in
 	start)
 		verb="start"
@@ -189,6 +197,18 @@ guest_lxc_power() {
 		"would run pct ${verb} for configured VMID ${GUEST_VMID}"; then
 		return 0
 	fi
+
+	echo "guest_lxc_power:: verify managed ownership for VMID ${GUEST_VMID}"
+	if ! pve_run_remote_files \
+		"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
+		"${REPO_ROOT}/scripts/guests/lxc/power-preflight.sh" \
+		-- \
+		"${GUEST_VMID}" \
+		"${GUEST_NAME}"; then
+		echo "guest_lxc_power:: ownership check failed" >&2
+		return 1
+	fi
+
 	echo "guest_lxc_power:: pct ${verb} for configured VMID ${GUEST_VMID} on ${PVE_HOST}"
 	pve_ssh "pct ${verb} ${GUEST_VMID}" || return 1
 

@@ -79,8 +79,9 @@ proxmox_setup() {
 		echo "proxmox_setup:: set a real TS_AUTHKEY in ${secrets_path}" >&2
 		return 1
 	fi
-	if [[ -z "${SMTP_PASSWORD:-}" ]]; then
-		echo "proxmox_setup:: SMTP_PASSWORD is required in ${secrets_path}" >&2
+
+	if [[ -z "${SMTP_PASSWORD:-}" || "${SMTP_PASSWORD}" == "CHANGEME" ]]; then
+		echo "proxmox_setup:: set a real SMTP_PASSWORD in ${secrets_path}" >&2
 		return 1
 	fi
 

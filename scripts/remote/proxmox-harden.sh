@@ -16,6 +16,51 @@ BACKUP_SCRIPT="${BACKUP_SCRIPT:-/usr/local/sbin/blue-zone-pve-config-backup}"
 BACKUP_SERVICE="${BACKUP_SERVICE:-/etc/systemd/system/blue-zone-pve-config-backup.service}"
 BACKUP_TIMER="${BACKUP_TIMER:-/etc/systemd/system/blue-zone-pve-config-backup.timer}"
 
+# Write stdin to a temp file beside the destination, then rename it over the destination.
+#
+# Inputs:
+# - $1: destination path
+# - $2: optional mode applied to the temp file before the rename
+#
+# Side Effects:
+# - Replaces the destination when every step succeeds
+#
+# Returns:
+# - 0 when the destination is replaced
+# - 1 when mktemp, cat, chmod, or mv fails
+write_file_atomic() {
+	local dest="$1"
+	local mode="${2:-}"
+	local temp
+	temp="$(mktemp "${dest}.XXXXXX")" || return 1
+	if ! cat >"${temp}"; then
+		rm -f "${temp}"
+		return 1
+	fi
+
+	if [[ -n "${mode}" ]]; then
+		chmod "${mode}" "${temp}" || {
+			rm -f "${temp}"
+			return 1
+		}
+	fi
+
+	mv -f "${temp}" "${dest}" || {
+		rm -f "${temp}"
+		return 1
+	}
+
+	return 0
+}
+
+# Installs the hardening packages with apt-get.
+#
+# Side Effects:
+# - Updates the apt index and installs chrony, smartmontools, and qemu-guest-agent
+#
+# Returns:
+# - 0 when the packages are installed
+# - 1 when apt-get fails
 install_packages() {
 	echo "proxmox-harden:: install chrony smartmontools qemu-guest-agent"
 	apt-get "${APT_OPTS[@]}" update || return 1
@@ -44,16 +89,23 @@ ensure_time_sync() {
 }
 
 # Key-only SSH for the node. Root stays allowed by key for Proxmox admin.
+#
+# Side Effects:
+# - Writes SSH_DROPIN with mode 0644
+# - Reloads ssh or sshd when it is active
+#
+# Returns:
+# - 0 when the drop-in is written and any sshd check or reload succeeds
+# - 1 on failure
 ensure_ssh_hardening() {
 	install -m 0755 -d "$(dirname "${SSH_DROPIN}")" || return 1
-	cat >"${SSH_DROPIN}" <<'EOF'
+	write_file_atomic "${SSH_DROPIN}" 0644 <<'EOF' || return 1
 # Managed by blue-zone proxmox harden. Key-only access.
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 X11Forwarding no
 EOF
-	chmod 0644 "${SSH_DROPIN}" || return 1
 
 	if command -v sshd >/dev/null 2>&1; then
 		sshd -t || {
@@ -72,9 +124,17 @@ EOF
 }
 
 # Conservative sysctl baseline for a hypervisor node.
+#
+# Side Effects:
+# - Writes SYSCTL_DROPIN with mode 0644
+# - Applies SYSCTL_DROPIN with sysctl -p
+#
+# Returns:
+# - 0 when the drop-in is written and applied
+# - 1 on failure
 ensure_sysctl() {
 	install -m 0755 -d "$(dirname "${SYSCTL_DROPIN}")" || return 1
-	cat >"${SYSCTL_DROPIN}" <<'EOF'
+	write_file_atomic "${SYSCTL_DROPIN}" 0644 <<'EOF' || return 1
 # Managed by blue-zone proxmox harden.
 kernel.kptr_restrict = 1
 kernel.dmesg_restrict = 1
@@ -86,7 +146,6 @@ net.ipv4.conf.all.send_redirects = 0
 net.ipv6.conf.all.accept_redirects = 0
 net.ipv6.conf.default.accept_redirects = 0
 EOF
-	chmod 0644 "${SYSCTL_DROPIN}" || return 1
 	sysctl -p "${SYSCTL_DROPIN}" >/dev/null || return 1
 
 	echo "proxmox-harden:: sysctl drop-in at ${SYSCTL_DROPIN}"
@@ -94,6 +153,14 @@ EOF
 }
 
 # Disk health monitoring; mail left to Proxmox notifications elsewhere.
+#
+# Side Effects:
+# - Writes SMARTD_CONF when it is missing or has no DEVICESCAN line
+# - Enables smartd
+#
+# Returns:
+# - 0 when smartd is enabled
+# - 1 on failure
 ensure_smartd() {
 	if ! command -v smartd >/dev/null 2>&1; then
 		echo "proxmox-harden:: smartd missing after install" >&2
@@ -102,7 +169,7 @@ ensure_smartd() {
 
 	local smartd_conf="${SMARTD_CONF:-/etc/smartd.conf}"
 	if [[ ! -f "${smartd_conf}" ]] || ! grep -q '^DEVICESCAN' "${smartd_conf}"; then
-		cat >"${smartd_conf}" <<'EOF'
+		write_file_atomic "${smartd_conf}" <<'EOF' || return 1
 # Managed by blue-zone proxmox harden.
 DEVICESCAN -a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)
 EOF
@@ -114,6 +181,14 @@ EOF
 }
 
 # Daily tarball of /etc/pve for recoverability of pmxcfs cluster config.
+#
+# Side Effects:
+# - Writes BACKUP_SCRIPT with mode 0755, BACKUP_SERVICE, and BACKUP_TIMER
+# - Enables the timer and starts one backup run
+#
+# Returns:
+# - 0 when the timer is enabled and the seed backup starts
+# - 1 on failure
 ensure_pve_config_backup() {
 	if [[ ! -d "${PVE_ETC_DIR}" ]]; then
 		echo "proxmox-harden:: ${PVE_ETC_DIR} missing; skip config backup timer" >&2
@@ -123,7 +198,7 @@ ensure_pve_config_backup() {
 	install -m 0755 -d "${PVE_BACKUP_DIR}" || return 1
 	install -m 0755 -d "$(dirname "${BACKUP_SCRIPT}")" || return 1
 
-	cat >"${BACKUP_SCRIPT}" <<'EOF'
+	write_file_atomic "${BACKUP_SCRIPT}" 0755 <<'EOF' || return 1
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
@@ -140,14 +215,16 @@ mv "${staging}/pve-config.tar.gz" "${archive}"
 rmdir "${staging}" 2>/dev/null || rm -rf "${staging}"
 
 # Keep the newest N archives.
-mapfile -t archives < <(ls -1t "${backup_dir}"/pve-config-*.tar.gz 2>/dev/null || true)
+archives=()
+while IFS= read -r archive; do
+	archives+=("${archive}")
+done < <(ls -1t "${backup_dir}"/pve-config-*.tar.gz 2>/dev/null || true)
 if ((${#archives[@]} > keep)); then
 	printf '%s\n' "${archives[@]:keep}" | xargs -r rm -f
 fi
 EOF
-	chmod 0755 "${BACKUP_SCRIPT}" || return 1
 
-	cat >"${BACKUP_SERVICE}" <<EOF
+	write_file_atomic "${BACKUP_SERVICE}" <<EOF || return 1
 [Unit]
 Description=blue-zone Proxmox /etc/pve config backup
 After=local-fs.target
@@ -159,7 +236,7 @@ Environment=PVE_BACKUP_KEEP=${PVE_BACKUP_KEEP}
 ExecStart=${BACKUP_SCRIPT}
 EOF
 
-	cat >"${BACKUP_TIMER}" <<'EOF'
+	write_file_atomic "${BACKUP_TIMER}" <<'EOF' || return 1
 [Unit]
 Description=Daily blue-zone Proxmox /etc/pve config backup
 

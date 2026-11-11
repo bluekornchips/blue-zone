@@ -52,6 +52,14 @@ setup() {
 	[[ "${status}" -eq 1 ]]
 }
 
+@test "validate_cidr:: rejects a second slash" {
+	run validate_cidr 1.2.3.4/5/24
+	[[ "${status}" -eq 1 ]]
+
+	run validate_cidr 1.2.3.4//24
+	[[ "${status}" -eq 1 ]]
+}
+
 @test "validate_storage_name:: applies a strict character allowlist" {
 	run validate_storage_name local-lvm
 	[[ "${status}" -eq 0 ]]
@@ -141,17 +149,11 @@ setup() {
 	[[ "${status}" -eq 1 ]]
 }
 
-@test "csv_contains:: matches whole entries only" {
-	run csv_contains "exit,frigate" "exit"
+@test "validate_bridge_name:: caps the name at 15 characters" {
+	run validate_bridge_name "abcdefghijklmno"
 	[[ "${status}" -eq 0 ]]
 
-	run csv_contains "exit,frigate" "frigate"
-	[[ "${status}" -eq 0 ]]
-
-	run csv_contains "exit,frigate" "exi"
-	[[ "${status}" -eq 1 ]]
-
-	run csv_contains "" "exit"
+	run validate_bridge_name "abcdefghijklmnop"
 	[[ "${status}" -eq 1 ]]
 }
 

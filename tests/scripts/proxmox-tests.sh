@@ -19,6 +19,7 @@ TS_AUTHKEY=tskey-auth-test
 SMTP_USERNAME=proxmox@example.test
 SMTP_PASSWORD=secret-test
 EOF
+	chmod 0600 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
 	cat >"${BLUE_ZONE_HOME}/proxmox/notifications.json" <<'EOF'
 {
   "smtp": {
@@ -67,10 +68,19 @@ EOF
 TS_AUTHKEY=CHANGEME
 SMTP_PASSWORD=secret-test
 EOF
+	chmod 0600 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
 
 	run proxmox_setup test-pve
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"real TS_AUTHKEY"* ]]
+}
+
+@test "proxmox_setup:: rejects secrets.env that is not mode 0600" {
+	chmod 0644 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
+
+	run proxmox_setup test-pve --dry-run
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"must be mode 0600"* ]]
 }
 
 @test "blue-zone proxmox:: setup dry-run via entrypoint" {
@@ -115,6 +125,7 @@ EOF
 	cat >"${BLUE_ZONE_HOME}/proxmox/secrets.env" <<'EOF'
 TS_AUTHKEY=tskey-auth-test
 EOF
+	chmod 0600 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
 
 	run proxmox_setup test-pve
 	[[ "${status}" -eq 1 ]]

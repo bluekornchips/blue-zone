@@ -1,5 +1,8 @@
 #!/usr/bin/env bats
 
+# Each @test runs in its own process, so SC2031 reports globals that another test sets.
+# shellcheck disable=SC2031
+
 setup_file() {
 	load ../../../helpers.sh
 	_setup_file
@@ -106,7 +109,7 @@ set)
 	;;
 status) [[ -f "${cfg}" ]] || exit 1; printf 'status: %s\n' "${PCT_STATE:-running}" ;;
 start) [[ "${PCT_FAIL_START:-}" == "1" ]] && exit 1; true ;;
-stop) ;;
+stop | push) ;;
 destroy) rm -f "${cfg}" ;;
 exec)
 	[[ -n "${PCT_EXEC_FAIL_MATCH:-}" && "$*" == *"${PCT_EXEC_FAIL_MATCH}"* ]] && exit 1
@@ -131,6 +134,17 @@ onboot: 1
 net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
 mp0: ${LXC_STATE_PATH},mp=/var/lib/tailscale
 EOF
+
+	return 0
+}
+
+_mark_bootstrap_done() {
+	local step
+
+	mkdir -p "${LXC_STATE_PATH}/.bootstrap"
+	for step in "$@"; do
+		: >"${LXC_STATE_PATH}/.bootstrap/${step}"
+	done
 
 	return 0
 }
@@ -201,11 +215,12 @@ _run_provision() {
 
 @test "provision.sh:: reuses exact managed CT without recreate" {
 	_write_matching_guest
-	mkdir -p "${LXC_STATE_PATH}"
+	_mark_bootstrap_done root_ssh tailscale_apt tailscale_up tailscale_serve
 
 	_run_provision
 	[[ "${status}" -eq 0 ]]
 	_assert_no_fake_call "pct <create>"
+	_assert_no_fake_call "install_tailscale_apt_guest"
 	[[ "${output}" == *"managed configuration matches"* ]]
 	_assert_fake_call "pct <exec> <101> <--> <systemctl> <is-active> <--quiet> <tailscaled>"
 	_assert_fake_call "pct <exec> <101> <--> <tailscale> <status>"
@@ -213,7 +228,7 @@ _run_provision() {
 
 @test "provision.sh:: existing unhealthy tailscale CT requests force rebuild" {
 	_write_matching_guest
-	mkdir -p "${LXC_STATE_PATH}"
+	_mark_bootstrap_done root_ssh tailscale_apt tailscale_up tailscale_serve
 	PCT_EXEC_FAIL_MATCH="tailscale status"
 	export PCT_EXEC_FAIL_MATCH
 
@@ -221,6 +236,50 @@ _run_provision() {
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"rebuild it with --force"* ]]
 	_assert_no_fake_call "pct <create>"
+}
+
+@test "provision.sh:: resumes bootstrap at the first unrecorded step" {
+	PCT_EXEC_FAIL_MATCH="tailscale up"
+	export PCT_EXEC_FAIL_MATCH
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	_assert_no_fake_call "pct <destroy>"
+	[[ -f "${LXC_STATE_PATH}/.bootstrap/root_ssh" ]]
+	[[ -f "${LXC_STATE_PATH}/.bootstrap/tailscale_apt" ]]
+	[[ ! -e "${LXC_STATE_PATH}/.bootstrap/tailscale_up" ]]
+
+	: >"${FAKE_ROOT}/calls.log"
+	unset PCT_EXEC_FAIL_MATCH
+	_run_provision
+	[[ "${status}" -eq 0 ]]
+	_assert_no_fake_call "pct <create>"
+	_assert_no_fake_call "bootstrap_root_ssh"
+	_assert_no_fake_call "install_tailscale_apt_guest"
+	_assert_fake_call "tailscale up"
+	[[ -f "${LXC_STATE_PATH}/.bootstrap/tailscale_up" ]]
+	[[ -f "${LXC_STATE_PATH}/.bootstrap/tailscale_serve" ]]
+	[[ "${output}" == *"GUEST_IP=203.0.113.51"* ]]
+}
+
+@test "provision.sh:: a new CT discards bootstrap records left by an earlier CT" {
+	_mark_bootstrap_done root_ssh tailscale_apt tailscale_up tailscale_serve
+
+	_run_provision
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "pct <create> <101>"
+	_assert_fake_call "bootstrap_root_ssh"
+	_assert_fake_call "install_tailscale_apt_guest"
+}
+
+@test "provision.sh:: destroys a new CT when start fails before bootstrap" {
+	PCT_FAIL_START=1
+	export PCT_FAIL_START
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	_assert_fake_call "pct <destroy> <101>"
+	_assert_no_fake_call "bootstrap_root_ssh"
 }
 
 @test "provision.sh:: refuses unmanaged CT" {
@@ -397,6 +456,7 @@ EOF
 	PCT_EXEC_FAIL_MATCH="systemctl is-active"
 	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP PCT_EXEC_FAIL_MATCH
 	_write_nvidia_nodes
+	_mark_bootstrap_done root_ssh lmstudio_nvidia lmstudio_install
 	cat >"${CONF_DIR}/102.config" <<EOF
 hostname: test-guest
 tags: blue-zone
@@ -479,6 +539,31 @@ EOF
 	[[ "${output}" == *"SYNCTHING_GUI_PASSWORD is required"* ]]
 }
 
+@test "load_provision_secrets:: exports literal values and deletes SECRETS_FILE" {
+	source "${PROVISION}"
+	SECRETS_FILE="${BATS_TEST_TMPDIR}/secrets.env"
+	export SECRETS_FILE
+	printf 'TS_AUTHKEY=tskey-test\nSYNCTHING_GUI_PASSWORD=$(touch %s/pwned) x\n' "${BATS_TEST_TMPDIR}" >"${SECRETS_FILE}"
+
+	load_provision_secrets
+	[[ "${TS_AUTHKEY}" == "tskey-test" ]]
+	[[ "${SYNCTHING_GUI_PASSWORD}" == *"pwned) x" ]]
+	[[ ! -e "${BATS_TEST_TMPDIR}/pwned" ]]
+	[[ ! -e "${SECRETS_FILE}" ]]
+}
+
+@test "load_provision_secrets:: rejects a line that is not KEY=VAL and deletes SECRETS_FILE" {
+	source "${PROVISION}"
+	SECRETS_FILE="${BATS_TEST_TMPDIR}/secrets.env"
+	export SECRETS_FILE
+	printf 'not a pair\n' >"${SECRETS_FILE}"
+
+	run load_provision_secrets
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"malformed line"* ]]
+	[[ ! -e "${SECRETS_FILE}" ]]
+}
+
 @test "provision.sh:: existing unhealthy syncthing CT requests force rebuild" {
 	LXC_PROFILE="syncthing"
 	LXC_STATE_PATH="${STATE_ROOT}/103/syncthing"
@@ -487,6 +572,7 @@ EOF
 	STATIC_IP="203.0.113.53/24"
 	PCT_EXEC_FAIL_MATCH="systemctl is-active"
 	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP PCT_EXEC_FAIL_MATCH
+	_mark_bootstrap_done root_ssh syncthing_install
 	cat >"${CONF_DIR}/103.config" <<EOF
 hostname: test-guest
 tags: blue-zone

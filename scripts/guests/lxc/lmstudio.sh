@@ -15,12 +15,27 @@ lmstudio_resource_defaults() {
 	return 0
 }
 
+# Sets the guest mount target for the LM Studio state directory.
+#
+# Side Effects:
+# - Sets MOUNT_TARGET
+#
+# Returns:
+# - 0 always
 lmstudio_set_mount_target() {
 	MOUNT_TARGET="/root/.lmstudio"
 
 	return 0
 }
 
+# Sets the owner and mode of the LM Studio state path for the unprivileged CT.
+#
+# Side Effects:
+# - Changes the owner and mode of LXC_STATE_PATH
+#
+# Returns:
+# - 0 when both changes succeed
+# - 1 otherwise
 lmstudio_prepare_state() {
 	chown --no-dereference 100000:100000 "${LXC_STATE_PATH}" || return 1
 	chmod 0750 "${LXC_STATE_PATH}" || return 1
@@ -95,6 +110,11 @@ discover_nvidia_devices() {
 	return 0
 }
 
+# Checks that the CT device mappings match the detected NVIDIA devices.
+#
+# Returns:
+# - 0 when the mappings match
+# - 1 otherwise
 lmstudio_devices_match() {
 	local index=0
 	local path
@@ -118,6 +138,11 @@ lmstudio_devices_match() {
 	return $?
 }
 
+# Detects NVIDIA devices and checks that an existing CT still maps them.
+#
+# Returns:
+# - 0 when the devices are found and any existing CT matches
+# - 1 on discovery failure or drift
 lmstudio_preflight() {
 	discover_nvidia_devices || return 1
 	if [[ "${GUEST_EXISTS}" == "true" ]] && ! lmstudio_devices_match; then
@@ -128,6 +153,14 @@ lmstudio_preflight() {
 	return 0
 }
 
+# Maps each detected NVIDIA device into the CT config.
+#
+# Side Effects:
+# - Sets the devN entries of the CT with pct set
+#
+# Returns:
+# - 0 when every device is attached
+# - 1 when a pct call fails
 lmstudio_attach_devices() {
 	local index=0
 	local path
@@ -140,7 +173,22 @@ lmstudio_attach_devices() {
 }
 
 # Install NVIDIA userspace matching NVIDIA_DRIVER_VERSION with no kernel module.
+#
+# Reads environment:
+# - NVIDIA_DRIVER_VERSION
+# - NVIDIA_DRIVER_SHA256, the pinned SHA-256 of that version's installer
+#
+# Side Effects:
+# - Installs build packages, then runs the installer with --no-kernel-module
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
 install_nvidia_userspace_guest() {
+	if [[ ! "${NVIDIA_DRIVER_SHA256:-}" =~ ^[a-f0-9]{64}$ ]]; then
+		echo "install_nvidia_userspace_guest:: NVIDIA_DRIVER_SHA256 must be a SHA-256 digest" >&2
+		return 1
+	fi
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq || return 1
 	apt-get install -y -qq curl ca-certificates coreutils build-essential pkg-config libglvnd-dev ||
@@ -154,11 +202,9 @@ install_nvidia_userspace_guest() {
 	trap 'rm -rf "${temp_dir}"; trap - RETURN' RETURN
 	local filename="NVIDIA-Linux-x86_64-${NVIDIA_DRIVER_VERSION}.run"
 	local installer="${temp_dir}/${filename}"
-	local checksum="${installer}.sha256sum"
 	local url="https://us.download.nvidia.com/XFree86/Linux-x86_64/${NVIDIA_DRIVER_VERSION}/${filename}"
 	curl -fsSL -o "${installer}" "${url}" || return 1
-	curl -fsSL -o "${checksum}" "${url}.sha256sum" || return 1
-	(cd "${temp_dir}" && sha256sum -c "${filename}.sha256sum") || return 1
+	printf '%s  %s\n' "${NVIDIA_DRIVER_SHA256}" "${installer}" | sha256sum -c - >/dev/null || return 1
 	chmod 0755 "${installer}" || return 1
 	sh "${installer}" --no-kernel-module --silent --accept-license --no-questions || return 1
 	nvidia-smi >/dev/null || return 1
@@ -250,7 +296,9 @@ write_lmstudio_systemd_unit() {
 	local bind_addr="$3"
 
 	mkdir -p "${systemd_dir}" || return 1
-	cat >"${systemd_dir}/lmstudio.service" <<EOF
+	local unit_temp
+	unit_temp="$(mktemp "${systemd_dir}/lmstudio.service.XXXXXX")" || return 1
+	if ! cat >"${unit_temp}" <<EOF
 [Unit]
 Description=LM Studio Server
 After=network-online.target
@@ -267,6 +315,15 @@ ExecStop=${lms_bin} daemon down
 [Install]
 WantedBy=multi-user.target
 EOF
+	then
+		rm -f "${unit_temp}"
+		return 1
+	fi
+
+	mv -f "${unit_temp}" "${systemd_dir}/lmstudio.service" || {
+		rm -f "${unit_temp}"
+		return 1
+	}
 
 	return 0
 }
@@ -276,7 +333,14 @@ install_lmstudio_guest() {
 	export DEBIAN_FRONTEND=noninteractive
 	local lmstudio_home="${LMSTUDIO_HOME:-/root/.lmstudio}"
 	local systemd_dir="${LMSTUDIO_SYSTEMD_DIR:-/etc/systemd/system}"
-	local bind_addr="${LMSTUDIO_BIND:-0.0.0.0}"
+	local bind_addr="${LMSTUDIO_BIND:-}"
+	if [[ -z "${bind_addr}" ]]; then
+		bind_addr="${STATIC_IP%%/*}"
+	fi
+	if [[ -z "${bind_addr}" ]]; then
+		echo "install_lmstudio_guest:: LMSTUDIO_BIND or STATIC_IP is required" >&2
+		return 1
+	fi
 	HOME="${lmstudio_home%/.lmstudio}"
 	export HOME
 	apt-get update -qq || return 1
@@ -292,6 +356,14 @@ install_lmstudio_guest() {
 	return 0
 }
 
+# Prints the host NVIDIA driver version.
+#
+# Outputs:
+# - Driver version on stdout
+#
+# Returns:
+# - 0 when a valid version is printed
+# - 1 when nvidia-smi fails or the version is invalid
 host_nvidia_driver_version() {
 	local output
 	output="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader)" || return 1
@@ -312,11 +384,17 @@ install_nvidia_userspace() {
 	driver_version="$(host_nvidia_driver_version)" || return 1
 
 	pct exec "${VMID}" -- env NVIDIA_DRIVER_VERSION="${driver_version}" \
+		NVIDIA_DRIVER_SHA256="${DEFAULT_NVIDIA_DRIVER_SHA256}" \
 		bash -c "$(declare -f install_nvidia_userspace_guest); install_nvidia_userspace_guest"
 
 	return $?
 }
 
+# Checks that the CT NVIDIA driver matches the host and nvidia-smi runs in the CT.
+#
+# Returns:
+# - 0 when both checks pass
+# - 1 otherwise
 verify_lmstudio() {
 	local host_version
 	host_version="$(host_nvidia_driver_version)" || return 1
@@ -351,6 +429,11 @@ verify_lmstudio() {
 	return 0
 }
 
+# Checks that an existing LM Studio CT passes the driver check.
+#
+# Returns:
+# - 0 when the CT is healthy
+# - 1 when the CT needs a rebuild
 lmstudio_health() {
 	if ! verify_lmstudio; then
 		echo "lmstudio_health:: existing CT is unhealthy; rebuild it with --force" >&2
@@ -361,20 +444,26 @@ lmstudio_health() {
 }
 
 # Install NVIDIA userspace, llmster, and the network-reachable API service.
+#
+# Side Effects:
+# - Records the NVIDIA and llmster steps under LXC_STATE_PATH/.bootstrap
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
 lmstudio_bootstrap() {
-	install_nvidia_userspace || return 1
-
-	pct exec "${VMID}" -- env \
+	bootstrap_step lmstudio_nvidia install_nvidia_userspace || return 1
+	bootstrap_step lmstudio_install pct exec "${VMID}" -- env \
 		LMSTUDIO_PORT="${DEFAULT_LMSTUDIO_PORT}" \
 		LMSTUDIO_BIND="${DEFAULT_LMSTUDIO_BIND}" \
 		LMSTUDIO_INSTALL_SHA256="${DEFAULT_LMSTUDIO_INSTALL_SHA256}" \
+		STATIC_IP="${STATIC_IP}" \
 		bash -c "$(declare -f \
 			validate_lmstudio_install_inputs \
 			fetch_and_install_lmstudio \
 			write_lmstudio_systemd_unit \
 			install_lmstudio_guest); install_lmstudio_guest" ||
 		return 1
-	verify_lmstudio || return 1
 
 	return 0
 }

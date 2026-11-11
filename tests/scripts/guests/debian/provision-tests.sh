@@ -16,6 +16,8 @@ setup() {
 	SOURCE_IMAGE_FILE="${IMAGE_DIR}/source.qcow2"
 	IMAGE_FILE="${IMAGE_DIR}/baked.qcow2"
 	IMAGE_URL="https://example.test/debian.qcow2"
+	# The wget mock writes an empty file, so the pin is the SHA-512 of empty input.
+	IMAGE_SHA512="cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
 	CONF_DIR="${FAKE_ROOT}/qemu"
 	SNIPPETS_DIR="${FAKE_ROOT}/snippets"
 	SNIPPET_STORAGE="local"
@@ -30,7 +32,7 @@ setup() {
 	DATA_DISK_ALLOW_FILE=""
 	STATIC_IP=""
 	GATEWAY=""
-	export IMAGE_DIR SOURCE_IMAGE_FILE IMAGE_FILE IMAGE_URL
+	export IMAGE_DIR SOURCE_IMAGE_FILE IMAGE_FILE IMAGE_URL IMAGE_SHA512
 	export CONF_DIR SNIPPETS_DIR SNIPPET_STORAGE WAIT_IP_SECONDS WAIT_IP_SLEEP
 	export PUBKEY_BASE64 MOCK_PUBKEY_LINE MEMORY_MB CORES KVM DATA_DISK DATA_DISK_ALLOW_FILE
 	export STATIC_IP GATEWAY
@@ -96,6 +98,7 @@ _run_provision() {
 		SOURCE_IMAGE_FILE="${SOURCE_IMAGE_FILE}" \
 		IMAGE_FILE="${IMAGE_FILE}" \
 		IMAGE_URL="${IMAGE_URL}" \
+		IMAGE_SHA512="${IMAGE_SHA512}" \
 		CONF_DIR="${CONF_DIR}" \
 		SNIPPETS_DIR="${SNIPPETS_DIR}" \
 		SNIPPET_STORAGE="${SNIPPET_STORAGE}" \
@@ -114,6 +117,7 @@ _run_provision() {
 		QM_FAIL_TAGS="${QM_FAIL_TAGS:-}" \
 		QM_GUEST_EMPTY="${QM_GUEST_EMPTY:-}" \
 		QM_STATE="${QM_STATE:-}" \
+		QM_FAIL_CLONE="${QM_FAIL_CLONE:-}" \
 		bash <(cat \
 			"${DEFAULT_VALUES_FILES[@]}" \
 			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
@@ -150,7 +154,8 @@ _run_provision() {
 	grep -Fq -- 'PasswordAuthentication no' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 	grep -Fq -- "${MOCK_PUBKEY_LINE}" "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 	grep -Fq -- 'ssh_pwauth: false' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
-	! grep -Fq -- 'passwd -l root' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+
+	run ! grep -Fq -- 'passwd -l root' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 }
 
 @test "provision.sh:: removes stale vendor snippet when guest is absent" {
@@ -266,6 +271,47 @@ EOF
 	_assert_fake_call "qm <set> <100> <--delete> <scsi2>"
 	_assert_fake_call "qm <destroy> <100> <--purge>"
 	[[ ! -e "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
+}
+
+@test "provision.sh:: destroys a partially cloned guest when clone is interrupted" {
+	_write_managed_template
+	QM_FAIL_CLONE=partial
+	export QM_FAIL_CLONE
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	_assert_fake_call "qm <clone> <9000> <100>"
+	_assert_fake_call "qm <destroy> <100> <--purge>"
+}
+
+@test "provision.sh:: leaves VMID alone when clone fails before creating the guest" {
+	_write_managed_template
+	QM_FAIL_CLONE=early
+	export QM_FAIL_CLONE
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"cannot inspect created guest"* ]]
+	_assert_fake_call "qm <clone> <9000> <100>"
+	_assert_no_fake_call "qm <destroy>"
+}
+
+@test "provision.sh:: rejects a downloaded image that does not match the pinned digest" {
+	_write_fake_bin wget <<'EOF'
+prev=""
+for a in "$@"; do
+	[[ "${prev}" == "-O" ]] && printf 'tampered\n' >"${a}"
+	prev="${a}"
+done
+EOF
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"does not match IMAGE_SHA512"* ]]
+	_assert_no_fake_call "qm <create>"
+	[[ ! -e "${SOURCE_IMAGE_FILE}" ]]
+
+	run ! compgen -G "${SOURCE_IMAGE_FILE}.partial.*" >/dev/null
 }
 
 @test "provision.sh:: destroys journaled guest when tag set fails before tags exist" {

@@ -14,6 +14,13 @@ guest_debian_parse_config() {
 	return 0
 }
 
+# Prints the dry-run note for the data disk when one is set.
+#
+# Outputs:
+# - Dry-run note on stdout when DATA_DISK is set
+#
+# Returns:
+# - 0 always
 guest_debian_dry_run_notes() {
 	if [[ -n "${DATA_DISK}" ]]; then
 		echo "run_guest:: dry-run; would attach ${DATA_DISK} without formatting it"
@@ -25,7 +32,6 @@ guest_debian_dry_run_notes() {
 # Append Debian-only KEY=VAL entries to GUEST_PROVISION_ENV.
 guest_debian_provision_env() {
 	local pubkey_b64
-
 	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
 	GUEST_PROVISION_ENV+=(
 		"PUBKEY_BASE64=${pubkey_b64}"
@@ -61,6 +67,11 @@ guest_debian_remote_args() {
 	return 0
 }
 
+# Waits for SSH and cloud-init on the Debian guest and prints its ready message.
+#
+# Returns:
+# - 0 when the guest is ready
+# - 1 otherwise
 guest_debian_post_provision() {
 	echo "run_guest:: provision finished for SSH alias ${GUEST_NAME}"
 	guest_wait_ssh_ready "${GUEST_NAME}" || return 1

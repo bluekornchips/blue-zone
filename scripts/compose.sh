@@ -30,6 +30,18 @@ _compose_service_cmd() {
 	return $?
 }
 
+# Runs a Compose action for all staged services or for one service.
+#
+# Inputs:
+# - $1: action, one of create, destroy, start, stop, restart, or logs
+# - $2: optional service name
+#
+# Side Effects:
+# - Runs Compose for the selected services
+#
+# Returns:
+# - 0 when the action succeeds
+# - 1 when the action or service is invalid or Compose fails
 run_compose() {
 	local action="$1"
 	local service="${2:-}"
@@ -86,7 +98,15 @@ run_compose() {
 	if [[ -n "${service}" ]]; then
 		services=("${service}")
 	else
-		services=("${SUPPORTED_INSTALL_SERVICES[@]}")
+		local staged
+		while IFS= read -r staged; do
+			[[ -n "${staged}" ]] || continue
+			services+=("${staged}")
+		done < <(guest_staged_install_services "${GUEST_VMID}") || return 1
+		if [[ "${#services[@]}" -eq 0 ]]; then
+			echo "run_compose:: no staged services for VMID ${GUEST_VMID}; pass a service name" >&2
+			return 1
+		fi
 	fi
 
 	local name

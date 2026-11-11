@@ -4,26 +4,26 @@
 # Owns SMTP_* from ~/.config/blue-zone/proxmox/secrets.env and notifications.json.
 #
 
-# Apply SMTP endpoint and matcher config on PVE_HOST via pvesh.
+# Write SMTP endpoint and matcher settings to a 0600 KEY=VAL temp file.
 #
 # Inputs:
 # - $1: absolute path to notifications.json
 #
 # Reads environment:
-# - PVE_HOST
 # - SMTP_PASSWORD
 # - SMTP_USERNAME
 #
+# Outputs:
+# - Local temp file path on stdout
+#
+# Side Effects:
+# - Creates the temp file, which the caller removes
+#
 # Returns:
-# - 0 on success
-# - 1 on validation or remote failure
-proxmox_smtp_apply() {
+# - 0 when the file is written
+# - 1 on missing fields or write failure
+proxmox_smtp_stage_secrets() {
 	local notifications_path="$1"
-
-	if [[ -z "${SMTP_PASSWORD:-}" ]]; then
-		echo "proxmox_smtp_apply:: SMTP_PASSWORD is required in proxmox/secrets.env" >&2
-		return 1
-	fi
 
 	local smtp_name
 	smtp_name="$(jq -er '.smtp.name | select(type == "string")' "${notifications_path}")" || return 1
@@ -74,7 +74,7 @@ proxmox_smtp_apply() {
 		return 1
 	}
 
-	cat >"${local_secrets}" <<EOF
+	if ! cat >"${local_secrets}" <<EOF
 SMTP_NAME=${smtp_name_q}
 SMTP_SERVER=${smtp_server_q}
 SMTP_PORT=${smtp_port_q}
@@ -87,12 +87,50 @@ MATCHER_NAME=${matcher_name_q}
 MATCH_SEVERITY=${match_severity_q}
 MATCH_FIELD=${match_field_q}
 EOF
+	then
+		rm -f "${local_secrets}"
+		return 1
+	fi
+
+	printf '%s\n' "${local_secrets}"
+
+	return 0
+}
+
+# Apply SMTP endpoint and matcher config on PVE_HOST via pvesh.
+#
+# Inputs:
+# - $1: absolute path to notifications.json
+#
+# Reads environment:
+# - PVE_HOST
+# - SMTP_PASSWORD
+# - SMTP_USERNAME
+#
+# Side Effects:
+# - Stages SMTP settings in a 0600 temp file, uploads it to PVE_HOST, and removes the local copy
+# - Runs proxmox-smtp.sh on PVE_HOST, which removes the uploaded file
+#
+# Returns:
+# - 0 on success
+# - 1 on validation or remote failure
+proxmox_smtp_apply() {
+	local notifications_path="$1"
+
+	if [[ -z "${SMTP_PASSWORD:-}" || "${SMTP_PASSWORD}" == "CHANGEME" ]]; then
+		echo "proxmox_smtp_apply:: set a real SMTP_PASSWORD in proxmox/secrets.env" >&2
+		return 1
+	fi
+
+	local local_secrets
+	local_secrets="$(proxmox_smtp_stage_secrets "${notifications_path}")" || return 1
 
 	local remote_secrets
 	remote_secrets="$(pve_upload_secrets "${local_secrets}")" || {
 		rm -f "${local_secrets}"
 		return 1
 	}
+
 	rm -f "${local_secrets}"
 
 	echo "proxmox_smtp_apply:: apply SMTP endpoint and matcher on ${PVE_HOST}"

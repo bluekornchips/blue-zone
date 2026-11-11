@@ -120,7 +120,7 @@ EOF
 	[[ "${output}" == *"timed out"* ]]
 }
 
-@test "guest_lxc_post_provision:: resets host keys and waits for SSH" {
+@test "guest_lxc_post_provision:: waits for SSH and prints the connect hint" {
 	_install_ssh
 	_install_ssh_keygen
 
@@ -129,20 +129,20 @@ EOF
 	[[ "${output}" == *"wait_guest_ssh"* ]]
 	[[ "${output}" == *"managed LXC guest is ready as SSH alias test-guest"* ]]
 	[[ "${output}" != *"cloud-init"* ]]
-	[[ "${output}" == *"connect with ssh test-guest or ssh -i "* ]]
+	[[ "${output}" == *"connect with ssh -F ${BLUE_ZONE_HOME}/ssh/config -i "* ]]
 	[[ "${output}" == *"root@test-guest"* ]]
 }
 
-@test "guest_ssh_hint:: names the shared lab key the guest authorized" {
+@test "guest_ssh_hint:: names the derived config and the shared lab key" {
 	local key_path
 	key_path="$(ssh_key_path)"
 
 	run guest_ssh_hint
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "run_guest:: connect with ssh test-guest or ssh -i ${key_path} root@test-guest" ]]
+	[[ "${output}" == "run_guest:: connect with ssh -F ${BLUE_ZONE_HOME}/ssh/config -i ${key_path} root@test-guest" ]]
 }
 
-@test "guest_wait_ssh_ready:: resets known hosts, waits, then prints the hint" {
+@test "guest_wait_ssh_ready:: waits, then prints the hint" {
 	_install_ssh
 	_install_ssh_keygen
 	local key_path
@@ -152,7 +152,23 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"wait_guest_ssh"* ]]
 	[[ "${output}" == *"ready after"* ]]
-	[[ "${output}" == *"connect with ssh test-guest or ssh -i ${key_path} root@test-guest"* ]]
+	[[ "${output}" == *"connect with ssh -F ${BLUE_ZONE_HOME}/ssh/config -i ${key_path} root@test-guest"* ]]
+}
+
+@test "guest_upload_provision_secrets:: stages each secret as a literal KEY=VAL line" {
+	GUEST_PROVISION_SECRETS=("TS_AUTHKEY=tskey-secret" "SYNCTHING_GUI_PASSWORD=two words")
+	pve_upload_secrets() {
+		cp "$1" "${BATS_TEST_TMPDIR}/staged.env"
+		printf '/tmp/blue-zone-pve-secrets.TEST'
+
+		return 0
+	}
+
+	run guest_upload_provision_secrets
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == "/tmp/blue-zone-pve-secrets.TEST" ]]
+	grep -Fxq 'TS_AUTHKEY=tskey-secret' "${BATS_TEST_TMPDIR}/staged.env"
+	grep -Fxq 'SYNCTHING_GUI_PASSWORD=two words' "${BATS_TEST_TMPDIR}/staged.env"
 }
 
 @test "guest_lxc_power:: maps actions to pct verbs over PVE SSH" {
@@ -161,11 +177,30 @@ EOF
 
 		return 0
 	}
+	pve_run_remote_files() {
+		return 0
+	}
 
 	guest_lxc_power start
 	guest_lxc_power stop
 	guest_lxc_power restart
 	[[ "$(cat "${BATS_TEST_TMPDIR}/pve-cmds")" == "$(printf 'pct start 100\npct stop 100\npct reboot 100')" ]]
+}
+
+@test "guest_lxc_power:: refuses power when ownership check fails" {
+	pve_ssh() {
+		printf '%s\n' "$1" >>"${BATS_TEST_TMPDIR}/pve-cmds"
+
+		return 0
+	}
+	pve_run_remote_files() {
+		return 1
+	}
+
+	run guest_lxc_power stop
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"ownership check failed"* ]]
+	[[ ! -f "${BATS_TEST_TMPDIR}/pve-cmds" ]]
 }
 
 @test "guest_lxc_power:: rejects an unsupported action" {
@@ -251,7 +286,7 @@ EOF
 @test "blue-zone guest:: start rejects a type without a power hook" {
 	_run_guest start
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"unsupported type 'debian' for power"* ]]
+	[[ "${output}" == *"start is supported for lxc guests only"* ]]
 }
 
 @test "blue-zone guest:: start cannot combine with --force" {

@@ -5,13 +5,19 @@ BATS_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 BATS_COMMAND := $(BATS) --timing --verbose-run --formatter pretty --jobs $(BATS_JOBS) --no-parallelize-within-files
 BZ := ./scripts/bin/blue-zone.sh
 ARGS ?=
-VMID ?= 100
+VMID ?=
 SERVICE ?=
 
-GUEST_HOME := $(if $(BLUE_ZONE_HOME),$(BLUE_ZONE_HOME),$(HOME)/.config/blue-zone)
+ifeq ($(strip $(VMID)),)
+GUEST_TYPE :=
+else
+GUEST_HOME := $(shell BLUE_ZONE_HOME="$(BLUE_ZONE_HOME)" $(BZ) home 2>/dev/null)
 GUEST_CONFIG := $(GUEST_HOME)/guests/$(VMID)/config.json
 GUEST_TYPE := $(shell jq -r '.type // empty' $(GUEST_CONFIG) 2>/dev/null)
+endif
 SERVICE_ARG := $(if $(strip $(SERVICE)),"$(SERVICE)")
+
+require_vmid = $(if $(strip $(VMID)),,$(error make $(1):: set VMID=<id>))
 
 SHELL_TEST_FILES := $(shell find tests -type f -name '*-tests.sh' | sort)
 SHELL_FILES := $(shell find scripts config tests -type f -name '*.sh' | sort)
@@ -47,32 +53,39 @@ run:
 	@$(BZ) $(ARGS)
 
 deploy:
+	$(call require_vmid,deploy)
 	@if [ "$(GUEST_TYPE)" = "lxc" ]; then \
 		$(BZ) guest "$(VMID)" --force; \
 	elif [ -z "$(strip $(SERVICE))" ]; then \
 		echo "make deploy:: set SERVICE=<name>" >&2; \
 		exit 1; \
 	else \
-		$(BZ) install "$(VMID)" "--$(SERVICE)" --force; \
+		$(BZ) install "$(VMID)" "--$(SERVICE)" --force && \
 		$(BZ) compose "$(VMID)" create "$(SERVICE)"; \
 	fi
 
 create:
+	$(call require_vmid,create)
 	$(call lifecycle,create)
 
 destroy:
+	$(call require_vmid,destroy)
 	$(call lifecycle,destroy)
 
 start:
+	$(call require_vmid,start)
 	$(call lifecycle,start)
 
 stop:
+	$(call require_vmid,stop)
 	$(call lifecycle,stop)
 
 restart:
+	$(call require_vmid,restart)
 	$(call lifecycle,restart)
 
 logs:
+	$(call require_vmid,logs)
 	@if [ -z "$(strip $(SERVICE))" ]; then \
 		echo "make logs:: set SERVICE=<name>" >&2; \
 		exit 1; \

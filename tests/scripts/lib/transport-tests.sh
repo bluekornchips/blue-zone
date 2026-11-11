@@ -22,6 +22,35 @@ setup() {
 	return 0
 }
 
+# Write a guest config with a static address for the derived SSH config.
+#
+# Inputs:
+# - $1: guest name, also the OpenSSH Host alias
+# - $2: IPv4 address without a prefix
+#
+# Side Effects:
+# - Writes guests/101/config.json under BLUE_ZONE_HOME
+#
+# Returns:
+# - 0 when the config is written
+_write_static_guest_config() {
+	local name="$1"
+	local ip="$2"
+
+	mkdir -p "${BLUE_ZONE_HOME}/guests/101"
+	cat >"${BLUE_ZONE_HOME}/guests/101/config.json" <<EOF
+{
+  "type": "debian",
+  "pve_host": "test-pve",
+  "name": "${name}",
+  "ip": "${ip}/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+
+	return 0
+}
+
 @test "ssh_config_hostname:: resolves HostName through the mocked ssh -G path" {
 	run ssh_config_hostname test-guest
 	[[ "${status}" -eq 0 ]]
@@ -29,7 +58,7 @@ setup() {
 }
 
 @test "require_ssh_config_host:: fails when HostName equals the alias" {
-	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+	cat >"${HOME}/.ssh/config" <<'EOF'
 Host bare-alias
   User root
 EOF
@@ -59,7 +88,7 @@ EOF
 	rm -f "${temp}"
 }
 
-@test "pve_ssh:: passes BatchMode and optional config file" {
+@test "pve_ssh:: passes shared options and the derived config under blue-zone home" {
 	PVE_HOST="test-pve"
 	export PVE_HOST
 
@@ -70,63 +99,95 @@ EOF
 	[[ "${output}" == *"<BatchMode=yes>"* ]]
 	[[ "${output}" == *"<ConnectTimeout=10>"* ]]
 	[[ "${output}" == *"<-F>"* ]]
-	[[ "${output}" == *"<${BLUE_ZONE_SSH_CONFIG}>"* ]]
+	[[ "${output}" == *"<${BLUE_ZONE_HOME}/ssh/config>"* ]]
 	[[ "${output}" == *"<test-pve>"* ]]
 	[[ "${output}" == *"<bash>"* ]]
 	[[ "${output}" == *"<-s>"* ]]
 }
 
-@test "ensure_guest_ssh_host:: writes a Host block that require_ssh_config_host accepts" {
-	run ensure_guest_ssh_host auto-guest 203.0.113.80
+@test "remote_ssh:: runs ssh with -F under blue-zone home" {
+	run remote_ssh root test-guest true
 	[[ "${status}" -eq 0 ]]
-	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
-	grep -q '# BEGIN blue-zone guest auto-guest' "${BLUE_ZONE_SSH_CONFIG}"
-	grep -q 'HostName 203.0.113.80' "${BLUE_ZONE_SSH_CONFIG}"
-	grep -q "IdentityFile ${SSH_KEYS_DIR}/blue-zone_ed25519" "${BLUE_ZONE_SSH_CONFIG}"
+	[[ "${output}" == *"<-F>"* ]]
+	[[ "${output}" == *"<${BLUE_ZONE_HOME}/ssh/config>"* ]]
+	[[ "${output}" == *"<test-guest>"* ]]
+}
+
+@test "write_ssh_config:: derives the bundle config and leaves the operator config alone" {
+	_write_static_guest_config auto-guest 203.0.113.80
+	local operator_before
+	operator_before="$(cat "${HOME}/.ssh/config")"
+
+	run write_ssh_config
+	[[ "${status}" -eq 0 ]]
+	local config="${BLUE_ZONE_HOME}/ssh/config"
+	grep -Fxq "UserKnownHostsFile \"${BLUE_ZONE_HOME}/ssh/known_hosts\"" "${config}"
+	grep -Fxq "Include \"${HOME}/.ssh/config\"" "${config}"
+	grep -Fxq 'Host auto-guest' "${config}"
+	grep -Fxq '  HostName 203.0.113.80' "${config}"
+	grep -Fxq "  IdentityFile \"${SSH_KEYS_DIR}/blue-zone_ed25519\"" "${config}"
+	[[ "$(cat "${HOME}/.ssh/config")" == "${operator_before}" ]]
+
+	run ! grep -Fq 'BEGIN blue-zone' "${HOME}/.ssh/config"
+}
+
+@test "require_ssh_config_host:: accepts a guest whose static address is in the derived config" {
+	_write_static_guest_config auto-guest 203.0.113.80
 
 	run require_ssh_config_host auto-guest
 	[[ "${status}" -eq 0 ]]
+	[[ "$(ssh_config_hostname auto-guest)" == "203.0.113.80" ]]
 }
 
-@test "ensure_guest_ssh_host:: updates HostName in place and leaves other hosts alone" {
-	cat >"${BLUE_ZONE_SSH_CONFIG}" <<EOF
-Host keep-me
-  HostName 203.0.113.99
-  User root
-
-# BEGIN blue-zone guest auto-guest
-Host auto-guest
-  HostName 203.0.113.80
-  User root
-  IdentityFile ${SSH_KEYS_DIR}/blue-zone_ed25519
-# END blue-zone guest auto-guest
-EOF
-
-	run ensure_guest_ssh_host auto-guest 203.0.113.81
-	[[ "${status}" -eq 0 ]]
-	grep -q 'Host keep-me' "${BLUE_ZONE_SSH_CONFIG}"
-	grep -q 'HostName 203.0.113.99' "${BLUE_ZONE_SSH_CONFIG}"
-	grep -q 'HostName 203.0.113.81' "${BLUE_ZONE_SSH_CONFIG}"
-	! grep -q 'HostName 203.0.113.80' "${BLUE_ZONE_SSH_CONFIG}"
-	[[ "$(grep -c '# BEGIN blue-zone guest auto-guest' "${BLUE_ZONE_SSH_CONFIG}")" -eq 1 ]]
-
-	run require_ssh_config_host auto-guest
-	[[ "${status}" -eq 0 ]]
-	[[ "$(ssh_config_hostname auto-guest)" == "203.0.113.81" ]]
-}
-
-@test "ensure_guest_ssh_host:: hand-written Host earlier in the file still wins" {
-	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+@test "ssh_config_hostname:: an operator Host block still wins over the derived guest block" {
+	_write_static_guest_config auto-guest 203.0.113.80
+	cat >"${HOME}/.ssh/config" <<'EOF'
 Host auto-guest
   HostName 203.0.113.60
   User root
 EOF
 
-	run ensure_guest_ssh_host auto-guest 203.0.113.70
-	[[ "${status}" -eq 0 ]]
-	grep -q '# BEGIN blue-zone guest auto-guest' "${BLUE_ZONE_SSH_CONFIG}"
-	grep -q 'HostName 203.0.113.70' "${BLUE_ZONE_SSH_CONFIG}"
 	[[ "$(ssh_config_hostname auto-guest)" == "203.0.113.60" ]]
+}
+
+@test "build_guest_ssh_args:: uses -F under blue-zone home with the lab key" {
+	build_guest_ssh_args
+	local joined="${GUEST_SSH_ARGS[*]}"
+	[[ "${joined}" == *"-F ${BLUE_ZONE_HOME}/ssh/config"* ]]
+	[[ "${joined}" == *"-i ${SSH_KEYS_DIR}/blue-zone_ed25519"* ]]
+	[[ "${joined}" == *"StrictHostKeyChecking=accept-new"* ]]
+	[[ "${joined}" == *"BatchMode=yes"* ]]
+	[[ "${joined}" == *"ConnectTimeout=10"* ]]
+}
+
+@test "build_guest_ssh_args:: fails when the lab key is missing" {
+	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519"
+
+	run build_guest_ssh_args
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"shared SSH key missing"* ]]
+}
+
+@test "reset_known_host:: skips when the bundle known_hosts file is absent" {
+	run reset_known_host test-guest
+	[[ "${status}" -eq 0 ]]
+	[[ ! -e "${BLUE_ZONE_HOME}/ssh/known_hosts" ]]
+}
+
+@test "reset_known_host:: removes a pinned host from the bundle known_hosts file" {
+	mkdir -p "${BLUE_ZONE_HOME}/ssh"
+	: >"${BLUE_ZONE_HOME}/ssh/known_hosts"
+	_write_fake_bin ssh-keygen <<'INNER'
+case "${1:-}" in
+-F | -R) exit 0 ;;
+esac
+
+exit 1
+INNER
+
+	run reset_known_host test-guest
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "ssh-keygen <-R> <test-guest> <-f> <${BLUE_ZONE_HOME}/ssh/known_hosts>"
 }
 
 @test "ensure_ssh_key:: reuses an existing shared lab key pair" {
@@ -134,6 +195,23 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
 	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
+}
+
+@test "ensure_ssh_key:: derives a missing .pub from the private key" {
+	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
+	_write_fake_bin ssh-keygen <<'INNER'
+if [[ "${1:-}" == "-y" ]]; then
+	printf 'ssh-ed25519 AAAA derived\n'
+	exit 0
+fi
+
+exit 1
+INNER
+
+	run ensure_ssh_key
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "ssh-keygen <-y> <-f> <${SSH_KEYS_DIR}/blue-zone_ed25519>"
+	[[ "$(cat "${SSH_KEYS_DIR}/blue-zone_ed25519.pub")" == "ssh-ed25519 AAAA derived" ]]
 }
 
 @test "ensure_ssh_key:: creates its missing key directory" {

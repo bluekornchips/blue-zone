@@ -39,15 +39,18 @@ EOF
 	return 0
 }
 
-@test "proxmox_smtp_apply:: rejects missing SMTP_PASSWORD" {
-	SMTP_PASSWORD=""
-	export SMTP_PASSWORD
+@test "proxmox_smtp_apply:: rejects empty or CHANGEME SMTP_PASSWORD" {
+	local value
+	for value in "" "CHANGEME"; do
+		SMTP_PASSWORD="${value}"
+		export SMTP_PASSWORD
 
-	local status=0
-	local output
-	output="$(proxmox_smtp_apply "${NOTIFICATIONS}" 2>&1)" || status=$?
-	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"SMTP_PASSWORD is required"* ]]
+		local status=0
+		local output
+		output="$(proxmox_smtp_apply "${NOTIFICATIONS}" 2>&1)" || status=$?
+		[[ "${status}" -eq 1 ]]
+		[[ "${output}" == *"set a real SMTP_PASSWORD"* ]]
+	done
 }
 
 @test "proxmox_smtp_apply:: rejects invalid notifications.json" {

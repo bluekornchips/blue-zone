@@ -38,7 +38,9 @@ main() {
 	mv "${key_temp}" "${APT_KEYRINGS_DIR}/docker.asc"
 	trap - EXIT
 
-	cat >"${APT_SOURCES_DIR}/docker.sources" <<SRC
+	local sources_temp
+	sources_temp="$(mktemp "${APT_SOURCES_DIR}/docker.sources.XXXXXX")" || return 1
+	if ! cat >"${sources_temp}" <<SRC
 Types: deb
 URIs: https://download.docker.com/linux/debian
 Suites: ${VERSION_CODENAME}
@@ -46,6 +48,15 @@ Components: stable
 Architectures: ${architecture}
 Signed-By: ${APT_KEYRINGS_DIR}/docker.asc
 SRC
+	then
+		rm -f "${sources_temp}"
+		return 1
+	fi
+
+	mv -f "${sources_temp}" "${APT_SOURCES_DIR}/docker.sources" || {
+		rm -f "${sources_temp}"
+		return 1
+	}
 
 	apt-get "${APT_OPTS[@]}" update
 	apt-get "${APT_OPTS[@]}" install -y \

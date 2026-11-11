@@ -112,16 +112,27 @@ INNER
 	_assert_fake_call "systemctl <enable> <--now> <tailscaled>"
 }
 
-@test "proxmox-tailscale:: bring_up_tailscale passes auth key and extra args" {
+@test "proxmox-tailscale:: bring_up_tailscale reads the auth key from a 0600 file, not argv" {
+	_write_fake_bin tailscale <<'INNER'
+for argument in "$@"; do
+	if [[ "${argument}" == --auth-key=file:* ]]; then
+		path="${argument#--auth-key=file:}"
+		cp "${path}" "${FAKE_ROOT}/authkey.seen"
+		stat -c '%a' "${path}" >"${FAKE_ROOT}/authkey.mode"
+	fi
+done
+INNER
 	_source_tailscale
 	TS_AUTHKEY="tskey-auth-test"
 	TS_EXTRA_ARGS="--advertise-tags=tag:pve"
 	export TS_AUTHKEY TS_EXTRA_ARGS
 
 	bring_up_tailscale
-	_assert_fake_call "tailscale"
-	grep -Fq -- '--auth-key=tskey-auth-test' "${FAKE_ROOT}/calls.log"
+	[[ "$(cat "${FAKE_ROOT}/authkey.seen")" == "tskey-auth-test" ]]
+	[[ "$(cat "${FAKE_ROOT}/authkey.mode")" == "600" ]]
 	grep -Fq -- '--advertise-tags=tag:pve' "${FAKE_ROOT}/calls.log"
+
+	run ! grep -Fq -- 'tskey-auth-test' "${FAKE_ROOT}/calls.log"
 }
 
 @test "proxmox-tailscale:: bring_up_tailscale fails when up fails" {

@@ -3,12 +3,21 @@
 # Report Shodan's cached view of a public IP.
 #
 
+source "${BASH_SOURCE%/*}/../lib/config.sh"
+
 SHODAN_API_URL="https://api.shodan.io"
 PUBLIC_IP_URL="https://api.ipify.org"
 WATCHED_PORTS=(22 80 443 33549)
 SCAN_POLL_SECONDS=10
 SCAN_MAX_POLLS=60
 
+# Print the usage text for shodan-audit.sh.
+#
+# Outputs:
+# - usage text on stdout
+#
+# Returns:
+# - 0 always
 usage() {
 	cat <<EOF
 Usage: $(basename "$0") [OPTIONS] [IP_ADDRESS]
@@ -22,12 +31,14 @@ Options:
   -h, --help   Show this help
 
 Environment:
-  SHODAN_API_KEY  Required Shodan API key
+  SHODAN_API_KEY  Shodan API key. When unset, the key is read from the
+                  shodan/secrets.env file under the blue-zone home, which
+                  must be mode 0600.
 
 Examples:
   SHODAN_API_KEY='your-key' $(basename "$0")
-  SHODAN_API_KEY='your-key' $(basename "$0") 142.181.1.94
-  SHODAN_API_KEY='your-key' $(basename "$0") --scan 142.181.1.94
+  SHODAN_API_KEY='your-key' $(basename "$0") 203.0.113.10
+  SHODAN_API_KEY='your-key' $(basename "$0") --scan 203.0.113.10
 
 Without --scan, Shodan data is cached and may be hours or days old.
 An active scan consumes one Shodan scan credit for one IP.
@@ -36,6 +47,14 @@ EOF
 	return 0
 }
 
+# Checks that curl and jq are installed.
+#
+# Side Effects:
+# - Writes a missing dependency message to stderr
+#
+# Returns:
+# - 0 when both commands exist
+# - 1 when a command is missing
 check_dependencies() {
 	local command_name
 	for command_name in curl jq; do
@@ -48,15 +67,57 @@ check_dependencies() {
 	return 0
 }
 
+# Load SHODAN_API_KEY from the blue-zone home when the environment lacks it.
+#
+# Reads environment:
+# - SHODAN_API_KEY, BLUE_ZONE_HOME
+#
+# Side Effects:
+# - Exports keys from the shodan/secrets.env file under the blue-zone home when SHODAN_API_KEY is unset
+#
+# Returns:
+# - 0 when SHODAN_API_KEY is set to a real value
+# - 1 when the key is missing, CHANGEME, or the secrets file is unsafe
 validate_config() {
 	if [[ -z "${SHODAN_API_KEY:-}" ]]; then
-		echo "validate_config:: SHODAN_API_KEY is required" >&2
+		local home
+		home="$(blue_zone_home)" || return 1
+		load_secrets_env "${home}/shodan/secrets.env" || return 1
+	fi
+
+	if [[ -z "${SHODAN_API_KEY:-}" || "${SHODAN_API_KEY}" == "CHANGEME" ]]; then
+		echo "validate_config:: SHODAN_API_KEY is required and must not be CHANGEME" >&2
 		return 1
 	fi
 
 	return 0
 }
 
+# Write SHODAN_API_KEY to a 0600 curl config so the key never appears on argv.
+#
+# Reads environment:
+# - SHODAN_API_KEY
+#
+# Side Effects:
+# - Sets SHODAN_KEY_CONFIG to a new temp file that the EXIT trap removes
+#
+# Returns:
+# - 0 when the config is written
+# - 1 when the temp file cannot be written
+write_key_config() {
+	SHODAN_KEY_CONFIG="$(mktemp "${TMPDIR:-/tmp}/blue-zone-shodan.XXXXXX")" || return 1
+	printf 'data-urlencode = "key=%s"\n' "${SHODAN_API_KEY}" >"${SHODAN_KEY_CONFIG}" || return 1
+	return 0
+}
+
+# Prints the public IPv4 address returned by PUBLIC_IP_URL.
+#
+# Outputs:
+# - Public IPv4 address on stdout
+#
+# Returns:
+# - 0 when the address is fetched
+# - Nonzero when curl fails
 detect_public_ip() {
 	curl --fail --silent --show-error --ipv4 \
 		--connect-timeout 5 \
@@ -64,37 +125,45 @@ detect_public_ip() {
 		"${PUBLIC_IP_URL}"
 }
 
-validate_ipv4() {
-	local ip_address="$1"
-	local octets=()
-	IFS='.' read -r -a octets <<<"${ip_address}"
-
-	if [[ "${#octets[@]}" -ne 4 ]]; then
-		echo "validate_ipv4:: invalid IPv4 address: ${ip_address}" >&2
-		return 1
-	fi
-
-	local octet
-	for octet in "${octets[@]}"; do
-		if [[ ! "${octet}" =~ ^(0|[1-9][0-9]*)$ ]] || ((octet < 0 || octet > 255)); then
-			echo "validate_ipv4:: invalid IPv4 address: ${ip_address}" >&2
-			return 1
-		fi
-	done
-
-	return 0
-}
-
+# Query a Shodan GET endpoint with the key from SHODAN_KEY_CONFIG.
+#
+# Inputs:
+# - $1: endpoint path, for example /api-info
+#
+# Reads environment:
+# - SHODAN_KEY_CONFIG
+#
+# Outputs:
+# - response body on stdout
+#
+# Returns:
+# - curl status
 shodan_get() {
 	local endpoint="$1"
 	curl --silent --show-error \
 		--connect-timeout 5 \
 		--max-time 30 \
 		--get \
-		--data-urlencode "key=${SHODAN_API_KEY}" \
+		-K "${SHODAN_KEY_CONFIG}" \
 		"${SHODAN_API_URL}${endpoint}"
+
+	return $?
 }
 
+# Send a Shodan POST request with the key from SHODAN_KEY_CONFIG.
+#
+# Inputs:
+# - $1: endpoint path
+# - remaining args: extra curl arguments, such as --data-urlencode for the body
+#
+# Reads environment:
+# - SHODAN_KEY_CONFIG
+#
+# Outputs:
+# - response body on stdout
+#
+# Returns:
+# - curl status
 shodan_post() {
 	local endpoint="$1"
 	shift
@@ -102,11 +171,18 @@ shodan_post() {
 		--connect-timeout 5 \
 		--max-time 30 \
 		--request POST \
-		--data-urlencode "key=${SHODAN_API_KEY}" \
+		-K "${SHODAN_KEY_CONFIG}" \
 		"$@" \
 		"${SHODAN_API_URL}${endpoint}"
+
+	return $?
 }
 
+# Checks that the Shodan API accepts the configured key.
+#
+# Returns:
+# - 0 when the API info response has no error
+# - 1 when the API returns an error
 check_api_access() {
 	local response
 	response="$(shodan_get "/api-info")" || return 1
@@ -122,6 +198,17 @@ check_api_access() {
 	return 0
 }
 
+# Asks the operator to confirm an active Shodan scan of one address.
+#
+# Inputs:
+# - $1: IP address to scan
+#
+# Side Effects:
+# - Prints the scan request and reads the operator answer
+#
+# Returns:
+# - 0 when the operator confirms
+# - 1 when the operator cancels
 confirm_scan() {
 	local ip_address="$1"
 	cat <<EOF
@@ -129,7 +216,7 @@ Request an active Shodan scan of ${ip_address}.
 This consumes one scan credit.
 EOF
 
-	local response
+	local response=""
 	read -r -p "Continue? [y/N] " response
 	if [[ "${response}" != [yY] && "${response}" != [yY][eE][sS] ]]; then
 		echo "confirm_scan:: scan cancelled"
@@ -139,6 +226,17 @@ EOF
 	return 0
 }
 
+# Requests an active Shodan scan of one address.
+#
+# Inputs:
+# - $1: IP address to scan
+#
+# Outputs:
+# - Scan ID on stdout
+#
+# Returns:
+# - 0 when Shodan returns a scan ID
+# - 1 when the request fails or no scan ID is returned
 request_scan() {
 	local ip_address="$1"
 	local response
@@ -163,6 +261,17 @@ request_scan() {
 	return 0
 }
 
+# Polls a Shodan scan until it is done or the poll limit is reached.
+#
+# Inputs:
+# - $1: scan ID
+#
+# Outputs:
+# - Scan status lines on stdout
+#
+# Returns:
+# - 0 when the scan is done
+# - 1 when the API fails, the status is unexpected, or polling runs out
 wait_for_scan() {
 	local scan_id="$1"
 	local poll_count=0
@@ -199,6 +308,18 @@ wait_for_scan() {
 	return 1
 }
 
+# Prints the Shodan host report for one address.
+#
+# Inputs:
+# - $1: IP address
+# - $2: true when a scan just completed, otherwise false
+#
+# Outputs:
+# - Host report on stdout
+#
+# Returns:
+# - 0 when the report is printed
+# - 1 when the API returns an error
 report_host() {
 	local ip_address="$1"
 	local completed_scan="${2:-false}"
@@ -292,6 +413,7 @@ main() {
 
 	check_dependencies || return 1
 	validate_config || return 1
+	write_key_config || return 1
 
 	if [[ -z "${ip_address}" ]]; then
 		ip_address="$(detect_public_ip)" || {
@@ -322,6 +444,7 @@ main() {
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 	set -euo pipefail
 	umask 077
+	trap 'rm -f "${SHODAN_KEY_CONFIG:-}"' EXIT
 	main "$@"
 	exit $?
 fi

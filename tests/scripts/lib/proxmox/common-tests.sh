@@ -8,7 +8,8 @@ setup_file() {
 }
 
 setup() {
-	load ../../../helpers.sh
+	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
+	export BLUE_ZONE_HOME
 	source "${REPO_ROOT}/scripts/lib/common.sh"
 	source "${REPO_ROOT}/scripts/lib/proxmox/common.sh"
 	PVE_HOST="test-pve"
@@ -17,11 +18,12 @@ setup() {
 	return 0
 }
 
-@test "pve_write_file:: streams local file over ssh with chmod 0600" {
+@test "pve_write_file:: streams local file over ssh with chmod 0600 and the derived config" {
 	local local_path="${BATS_TEST_TMPDIR}/secret.env"
 	printf 'KEY=value\n' >"${local_path}"
 
 	ssh() {
+		printf '%s\n' "$@" >"${BATS_TEST_TMPDIR}/argv.txt"
 		cat >"${BATS_TEST_TMPDIR}/captured.env"
 
 		return 0
@@ -29,6 +31,7 @@ setup() {
 
 	pve_write_file "/tmp/remote.env" "${local_path}"
 	cmp -s "${local_path}" "${BATS_TEST_TMPDIR}/captured.env"
+	grep -Fxq "${BLUE_ZONE_HOME}/ssh/config" "${BATS_TEST_TMPDIR}/argv.txt"
 }
 
 @test "pve_remove_remote_secrets:: always succeeds even when pve_ssh fails" {

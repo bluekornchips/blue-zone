@@ -7,26 +7,32 @@ DOCKER_READY="false"
 INSTALL_REMOTE_STAGE=""
 INSTALL_PUBLISH_RECORDS=()
 
+# Checks that every tracked asset for the selected services exists under the asset root.
+#
+# Returns:
+# - 0 when every asset exists
+# - 1 when a service is unsupported or an asset is missing
 preflight_install_assets() {
 	local assets=("scripts/remote/docker.sh")
 	local asset_root="${INSTALL_ASSET_ROOT:-${REPO_ROOT}}"
-	local service
-	local asset
 
+	local service
 	for service in "${SELECTED_PROGRAMS[@]}"; do
 		if ! is_install_service "${service}"; then
 			echo "preflight_install_assets:: unsupported service '${service}'" >&2
 			return 1
 		fi
+		local asset
 		while IFS= read -r asset; do
 			[[ -n "${asset}" ]] || continue
 			assets+=("${asset}")
 		done < <(service_tracked_assets "${service}")
 	done
 
-	for asset in "${assets[@]}"; do
-		if [[ ! -f "${asset_root}/${asset}" ]]; then
-			echo "preflight_install_assets:: missing ${asset_root}/${asset}" >&2
+	local asset_path
+	for asset_path in "${assets[@]}"; do
+		if [[ ! -f "${asset_root}/${asset_path}" ]]; then
+			echo "preflight_install_assets:: missing ${asset_root}/${asset_path}" >&2
 			return 1
 		fi
 	done
@@ -34,6 +40,14 @@ preflight_install_assets() {
 	return 0
 }
 
+# Checks that the guest is reachable and can run the Docker installer.
+#
+# Side Effects:
+# - Sets DOCKER_READY when Docker Compose already works on the guest
+#
+# Returns:
+# - 0 when the guest is ready or DRY_RUN is set
+# - 1 when a check fails
 preflight_install_guest() {
 	if [[ "${DRY_RUN}" == "true" ]]; then
 		return 0
@@ -52,9 +66,10 @@ preflight_install_guest() {
 	fi
 
 	# Expand on the guest, not the workstation.
-	if ! guest_ssh_stdin sh -s <<'EOF'; then
+	if ! guest_ssh_stdin sh -s <<'EOF'
 for cmd in apt-get chmod dpkg install mktemp mv systemctl; do command -v "$cmd" >/dev/null || exit 1; done
 EOF
+	then
 		echo "preflight_install_guest:: guest lacks a Docker installer dependency" >&2
 		return 1
 	fi
@@ -62,6 +77,14 @@ EOF
 	return 0
 }
 
+# Removes one staged temp file from the guest.
+#
+# Inputs:
+# - $1: guest path to remove
+#
+# Returns:
+# - 0 when the file is removed
+# - 1 when the guest removal fails
 remove_remote_temp() {
 	local path="$1"
 
@@ -73,6 +96,21 @@ remove_remote_temp() {
 	return 0
 }
 
+# Copies a local file to a new guest temp file and prints the guest path.
+#
+# Inputs:
+# - $1: local source file
+# - $2: mktemp template for the guest path
+#
+# Outputs:
+# - Guest temp path on stdout
+#
+# Side Effects:
+# - Removes the guest temp file when the copy fails
+#
+# Returns:
+# - 0 when the copy succeeds
+# - 1 when mktemp, the path check, or the copy fails
 stage_remote_temp() {
 	local local_source="$1"
 	local template="$2"
@@ -92,6 +130,14 @@ stage_remote_temp() {
 	return 0
 }
 
+# Installs Docker Compose on the guest unless it is already ready.
+#
+# Side Effects:
+# - Stages the bundled Docker script on the guest and runs it there
+#
+# Returns:
+# - 0 when Docker is ready, installed, or DRY_RUN is set
+# - 1 when staging or the install fails
 ensure_docker() {
 	local remote_script="${REPO_ROOT}/scripts/remote/docker.sh"
 
@@ -128,6 +174,17 @@ ensure_docker() {
 	return 0
 }
 
+# Creates the given directories on the guest with mkdir -p.
+#
+# Inputs:
+# - $@: guest directories to create
+#
+# Side Effects:
+# - Creates the directories on the guest outside dry runs
+#
+# Returns:
+# - 0 when no directories are given, DRY_RUN is set, or mkdir succeeds
+# - Nonzero when the guest mkdir fails
 ensure_dirs() {
 	if [[ $# -eq 0 ]]; then
 		return 0
@@ -215,18 +272,12 @@ _rollback_one_publish() {
 # Restore files published earlier in this install run, newest first.
 rollback_install_publishes() {
 	local index
-	local record
-	local destination
-	local backup
-	local hook
-	local rest
-
 	for ((index = ${#INSTALL_PUBLISH_RECORDS[@]} - 1; index >= 0; index--)); do
-		record="${INSTALL_PUBLISH_RECORDS[index]}"
-		destination="${record%%$'\t'*}"
-		rest="${record#*$'\t'}"
-		backup="${rest%%$'\t'*}"
-		hook="${rest#*$'\t'}"
+		local record="${INSTALL_PUBLISH_RECORDS[index]}"
+		local destination="${record%%$'\t'*}"
+		local rest="${record#*$'\t'}"
+		local backup="${rest%%$'\t'*}"
+		local hook="${rest#*$'\t'}"
 		_rollback_one_publish "${destination}" "${backup}" "${hook}" || true
 	done
 	INSTALL_PUBLISH_RECORDS=()
@@ -234,6 +285,13 @@ rollback_install_publishes() {
 	return 0
 }
 
+# Removes the guest install stage and clears INSTALL_REMOTE_STAGE.
+#
+# Side Effects:
+# - Deletes the stage directory on the guest
+#
+# Returns:
+# - 0 always
 remove_install_stage() {
 	if [[ -z "${INSTALL_REMOTE_STAGE}" ]]; then
 		return 0
@@ -316,9 +374,8 @@ publish_local_file() {
 	local source_label="$3"
 	local hook="${4:-}"
 	local destination_dir
-	local remote_temp
-
 	destination_dir="$(dirname "${destination}")" || return 1
+	local remote_temp
 	remote_temp="$(stage_remote_temp \
 		"${local_source}" \
 		"${destination_dir}/.blue-zone-copy.XXXXXX")" || return 1
@@ -336,12 +393,45 @@ publish_local_file() {
 	return $?
 }
 
-# Copy one file onto the guest through the journaled publisher.
+# Check whether a guest file has the same SHA-256 digest as a local file.
+#
+# Inputs:
+# - $1: local source path
+# - $2: guest destination path
+#
+# Returns:
+# - 0 when the guest file exists and its digest matches the local file
+# - 1 when the guest file is missing, differs, or cannot be hashed
+guest_file_matches() {
+	local local_source="$1"
+	local destination="$2"
+
+	guest_ssh test -f "${destination}" || return 1
+	local local_digest
+	local_digest="$(sha256_file "${local_source}")" || return 1
+	local remote_line
+	remote_line="$(guest_ssh sha256sum "${destination}")" || return 1
+	if [[ "${remote_line%% *}" != "${local_digest}" ]]; then
+		return 1
+	fi
+
+	return 0
+}
+
+# Copy one file onto the guest through the journaled publisher. Skips files whose
+# guest copy already matches, so no overwrite prompt appears for unchanged content.
+#
+# Inputs:
+# - $1: local source path, absolute or relative to REPO_ROOT
+# - $2: guest destination path
+#
+# Returns:
+# - 0 when the file is copied, already matches, or DRY_RUN is set
+# - 1 on failure or when the operator declines the overwrite prompt
 copy_file() {
 	local source="$1"
 	local destination="$2"
 	local local_source
-
 	case "${source}" in
 	/*)
 		local_source="${source}"
@@ -357,6 +447,10 @@ copy_file() {
 	fi
 	if [[ "${DRY_RUN}" == "true" ]]; then
 		echo "copy_file:: dry-run; would copy ${source} to ${destination}"
+		return 0
+	fi
+	if guest_file_matches "${local_source}" "${destination}"; then
+		echo "copy_file:: ${destination} already matches ${source}; skipped"
 		return 0
 	fi
 
@@ -380,11 +474,11 @@ copy_local_overrides() {
 		return 0
 	fi
 
-	local file relative
-	while IFS= read -r -d '' file; do
-		relative="${file#"${local_dir}"/}"
+	local file
+	while IFS= read -r -d '' -u 3 file; do
+		local relative="${file#"${local_dir}"/}"
 		copy_file "${file}" "/opt/blue-zone/data/${name}/${relative}" || return 1
-	done < <(find "${local_dir}" -type f -print0 | LC_ALL=C sort -z)
+	done 3< <(find "${local_dir}" -type f -print0 | LC_ALL=C sort -z)
 
 	return 0
 }
@@ -423,10 +517,9 @@ ensure_service_secrets_env() {
 # Parse an install row: source|destination or source|destination|hook
 _parse_install_row() {
 	local pair="$1"
-	local rest
 
 	INSTALL_ROW_SOURCE="${pair%%|*}"
-	rest="${pair#*|}"
+	local rest="${pair#*|}"
 	if [[ "${rest}" == *'|'* ]]; then
 		INSTALL_ROW_DESTINATION="${rest%%|*}"
 		INSTALL_ROW_HOOK="${rest#*|}"
@@ -440,13 +533,6 @@ _parse_install_row() {
 
 # Upload every tracked service file into the remote stage tree.
 stage_selected_services() {
-	local service
-	local pair
-	local local_source
-	local relative
-	local staged_path
-	local staged_dir
-
 	INSTALL_REMOTE_STAGE="$(guest_ssh mktemp -d /tmp/blue-zone-install.XXXXXX)" || return 1
 	if [[ "${INSTALL_REMOTE_STAGE}" != /* || "${INSTALL_REMOTE_STAGE}" =~ [[:cntrl:]] ]]; then
 		echo "stage_selected_services:: guest returned an unsafe stage path" >&2
@@ -454,6 +540,7 @@ stage_selected_services() {
 		return 1
 	fi
 
+	local service
 	for service in "${SELECTED_PROGRAMS[@]}"; do
 		local dirs=()
 		local dir
@@ -463,12 +550,14 @@ stage_selected_services() {
 		done < <(service_guest_dirs "${service}")
 		ensure_dirs "${dirs[@]}" || return 1
 
+		local pair
 		while IFS= read -r pair; do
 			[[ -n "${pair}" ]] || continue
 			_parse_install_row "${pair}"
-			local_source="${REPO_ROOT}/${INSTALL_ROW_SOURCE}"
-			relative="${INSTALL_ROW_DESTINATION#/}"
-			staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
+			local local_source="${REPO_ROOT}/${INSTALL_ROW_SOURCE}"
+			local relative="${INSTALL_ROW_DESTINATION#/}"
+			local staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
+			local staged_dir
 			staged_dir="$(dirname "${staged_path}")" || return 1
 			guest_ssh mkdir -p "${staged_dir}" || return 1
 			if ! guest_ssh_stdin tee "${staged_path}" >/dev/null <"${local_source}"; then
@@ -481,19 +570,21 @@ stage_selected_services() {
 	return 0
 }
 
-# Move staged trees into final destinations for every selected service.
+# Move staged trees into final destinations for every selected service. Files whose
+# guest copy already matches the source are skipped without an overwrite prompt.
 publish_selected_services() {
 	local service
-	local pair
-	local relative
-	local staged_path
-
 	for service in "${SELECTED_PROGRAMS[@]}"; do
+		local pair
 		while IFS= read -r pair; do
 			[[ -n "${pair}" ]] || continue
 			_parse_install_row "${pair}"
-			relative="${INSTALL_ROW_DESTINATION#/}"
-			staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
+			if guest_file_matches "${REPO_ROOT}/${INSTALL_ROW_SOURCE}" "${INSTALL_ROW_DESTINATION}"; then
+				echo "copy_file:: ${INSTALL_ROW_DESTINATION} already matches ${INSTALL_ROW_SOURCE}; skipped"
+				continue
+			fi
+			local relative="${INSTALL_ROW_DESTINATION#/}"
+			local staged_path="${INSTALL_REMOTE_STAGE}/${relative}"
 			publish_staged_file \
 				"${staged_path}" \
 				"${INSTALL_ROW_DESTINATION}" \
@@ -505,18 +596,25 @@ publish_selected_services() {
 	return 0
 }
 
+# Plans guest directories and file copies for one program during a dry run.
+#
+# Inputs:
+# - $1: service name
+#
+# Returns:
+# - 0 when the plan completes
+# - 1 when a directory or file step fails
 dry_run_prepare_program() {
 	local name="$1"
 	local dirs=()
 	local dir
-	local pair
-
 	while IFS= read -r dir; do
 		[[ -n "${dir}" ]] || continue
 		dirs+=("${dir}")
 	done < <(service_guest_dirs "${name}")
 	ensure_dirs "${dirs[@]}" || return 1
 
+	local pair
 	while IFS= read -r pair; do
 		[[ -n "${pair}" ]] || continue
 		_parse_install_row "${pair}"
@@ -529,6 +627,14 @@ dry_run_prepare_program() {
 	return $?
 }
 
+# Installs every selected program on the guest, or prints the plan for a dry run.
+#
+# Side Effects:
+# - Stages and publishes service files on the guest and rolls back publishes when a later step fails
+#
+# Returns:
+# - 0 when every selected program installs or DRY_RUN is set
+# - 1 when a step fails
 run_install() {
 	if [[ "${#SELECTED_PROGRAMS[@]}" -eq 0 ]]; then
 		echo "run_install:: select at least one service" >&2
@@ -574,11 +680,9 @@ run_install() {
 	remove_install_stage
 	# Drop backup files kept only for rollback after a full success.
 	local record
-	local backup
-	local rest
 	for record in "${INSTALL_PUBLISH_RECORDS[@]}"; do
-		rest="${record#*$'\t'}"
-		backup="${rest%%$'\t'*}"
+		local rest="${record#*$'\t'}"
+		local backup="${rest%%$'\t'*}"
 		if [[ -n "${backup}" ]]; then
 			remove_remote_temp "${backup}" >/dev/null 2>&1 || true
 		fi

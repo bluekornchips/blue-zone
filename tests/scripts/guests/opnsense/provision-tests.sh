@@ -92,7 +92,7 @@ _run_provision() {
 
 	_run_provision
 	[[ "${status}" -eq 0 ]]
-	_assert_fake_call "qm <clone> <9100> <200>"
+	_assert_fake_call "qm <clone> <9100> <200> <--name> <router-node> <--full> <1> <--storage> <local-lvm>"
 	_assert_fake_call "qm <set> <200> <--tags> <blue-zone>"
 	_assert_fake_call "qm <set> <200> <--onboot> <1>"
 	_assert_fake_call "qm <set> <200> <--startup> <order=1>"

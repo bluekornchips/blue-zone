@@ -18,7 +18,10 @@ setup() {
 	_install_ssh
 	GUEST_NAME="test-guest"
 	GUEST_USER="root"
-	export GUEST_NAME GUEST_USER
+	GUEST_VMID="100"
+	export GUEST_NAME GUEST_USER GUEST_VMID
+	mkdir -p "${BLUE_ZONE_HOME}/guests/100/forgejo" \
+		"${BLUE_ZONE_HOME}/guests/100/frigate"
 
 	return 0
 }
@@ -33,14 +36,23 @@ setup() {
 	[[ "${output}" != *"frigate"* ]]
 }
 
-@test "run_compose:: create with no service composes every supported service" {
+@test "run_compose:: create with no service composes every staged service" {
 	run run_compose create
 	[[ "${status}" -eq 0 ]]
 	_assert_all_service_compose_flags "${output}"
 	[[ "${output}" == *"up -d"* ]]
 }
 
-@test "run_compose:: destroy removes every supported service's containers" {
+@test "run_compose:: create with no service fails when none are staged" {
+	rm -rf "${BLUE_ZONE_HOME}/guests/100/forgejo" \
+		"${BLUE_ZONE_HOME}/guests/100/frigate"
+
+	run run_compose create
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"no staged services"* ]]
+}
+
+@test "run_compose:: destroy removes every staged service's containers" {
 	run run_compose destroy
 	[[ "${status}" -eq 0 ]]
 	_assert_all_service_compose_flags "${output}"
@@ -56,7 +68,7 @@ setup() {
 	[[ "${output}" != *"tailscale"* ]]
 }
 
-@test "run_compose:: start starts every supported service without recreating it" {
+@test "run_compose:: start starts every staged service without recreating it" {
 	run run_compose start
 	[[ "${status}" -eq 0 ]]
 	_assert_all_service_compose_flags "${output}"
@@ -73,7 +85,7 @@ setup() {
 	[[ "${output}" != *"tailscale"* ]]
 }
 
-@test "run_compose:: stop stops every supported service without removing it" {
+@test "run_compose:: stop stops every staged service without removing it" {
 	run run_compose stop
 	[[ "${status}" -eq 0 ]]
 	_assert_all_service_compose_flags "${output}"
@@ -91,7 +103,7 @@ setup() {
 	[[ "${output}" != *"tailscale"* ]]
 }
 
-@test "run_compose:: restart restarts every supported service" {
+@test "run_compose:: restart restarts every staged service" {
 	run run_compose restart
 	[[ "${status}" -eq 0 ]]
 	_assert_all_service_compose_flags "${output}"

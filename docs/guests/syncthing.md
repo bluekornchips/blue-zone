@@ -35,7 +35,7 @@ chown -h 100000:100000 "${state}"
 chmod 0750 "${state}"
 ```
 
-`rootfs_gb` only sizes the disposable CT root. Note: It does not cap sync data. I should look into making this more robust but we ball.
+`rootfs_gb` only sizes the disposable CT root. It does not cap sync data.
 
 Set `type` to `lxc` and `profile` to `syncthing` in `config.json`. Put
 `SYNCTHING_GUI_PASSWORD` in `guests/<vmid>/syncthing/secrets.env`.

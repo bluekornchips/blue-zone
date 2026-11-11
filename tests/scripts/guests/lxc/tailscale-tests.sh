@@ -126,7 +126,8 @@ EOF
 	export SERVICES TS_EXTRA_ARGS
 
 	bring_up_tailscale
-	! grep -Fq -- '--advertise-exit-node' "${FAKE_ROOT}/pct.log"
+
+	run ! grep -Fq -- '--advertise-exit-node' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- '--hostname=custom' "${FAKE_ROOT}/pct.log"
 }
 
@@ -135,8 +136,27 @@ EOF
 	export SERVICES
 
 	tailscale_attach_devices
-	! grep -Fq -- '--features nesting=1' "${FAKE_ROOT}/pct.log"
+	run ! grep -Fq -- '--features nesting=1' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- '/dev/net/tun' "${FAKE_ROOT}/pct.log"
+}
+
+@test "tailscale::bring_up_tailscale pushes the auth key as a 0600 file, not argv" {
+	_write_fake_bin pct <<'INNER'
+printf '%s\n' "$*" >>"${FAKE_ROOT}/pct.log"
+if [[ "${1:-}" == "push" ]]; then
+	cp "$3" "${FAKE_ROOT}/pushed.key"
+fi
+
+exit 0
+INNER
+
+	bring_up_tailscale
+	[[ "$(cat "${FAKE_ROOT}/pushed.key")" == "tskey-test" ]]
+	grep -Fq -- 'push 101 ' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- '--perms 0600' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- '--auth-key=file:/run/blue-zone-tailscale-authkey' "${FAKE_ROOT}/pct.log"
+
+	run ! grep -Fq -- 'tskey-test' "${FAKE_ROOT}/pct.log"
 }
 
 @test "tailscale::configure_frigate_serve is a no-op without service" {

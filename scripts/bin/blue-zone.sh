@@ -8,8 +8,9 @@ usage() {
 Usage: $(basename "$0") <command> [args]
 
 Commands:
-  guest <vmid> [start|stop|restart|destroy|--force] [-r|--dry-run]
-	install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
+  guest <vmid> [destroy|--force] [-r|--dry-run]
+  guest <vmid> start|stop|restart [-r|--dry-run]   LXC only
+  install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
   backup <vmid> [-r|--dry-run] [PATH...]
   compose <vmid> create|destroy|start|stop|restart [service]
   compose <vmid> logs <service>
@@ -17,7 +18,7 @@ Commands:
 
 Guest config is read from ~/.config/blue-zone/guests/<vmid>/config.json.
 Proxmox node config is read from ~/.config/blue-zone/proxmox/.
-Copy examples/ into ~/.config/blue-zone and edit.
+Copy each examples/guests profile into ~/.config/blue-zone/guests/<vmid> and edit.
 
 Global:
   -h, --help    Show this help
@@ -26,6 +27,14 @@ EOF
 	return 0
 }
 
+# Resolves and validates REPO_ROOT when it is not already set.
+#
+# Side Effects:
+# - Sets REPO_ROOT when it is empty
+#
+# Returns:
+# - 0 when REPO_ROOT is a valid repository root
+# - 1 otherwise
 load_repo() {
 	if [[ -z "${REPO_ROOT:-}" ]]; then
 		local entry_dir
@@ -43,14 +52,24 @@ load_repo() {
 		return 1
 	fi
 
-	GIT_ROOT="${REPO_ROOT}"
-	export REPO_ROOT GIT_ROOT
+	export REPO_ROOT
 	source "${REPO_ROOT}/scripts/lib/common.sh"
 	source "${REPO_ROOT}/scripts/lib/services.sh"
 
 	return 0
 }
 
+# Sources one module from the scripts directory.
+#
+# Inputs:
+# - $1: module path relative to scripts
+#
+# Side Effects:
+# - Defines the functions and variables of the sourced module
+#
+# Returns:
+# - 0 when the module is sourced
+# - 1 when the module file is missing
 source_module() {
 	local module="$1"
 	local path="${REPO_ROOT}/scripts/${module}"
@@ -64,6 +83,15 @@ source_module() {
 	return 0
 }
 
+# Checks the required commands, then sources the module for one command.
+#
+# Inputs:
+# - $1: module file name under scripts
+# - $2...: commands that must exist
+#
+# Returns:
+# - 0 when the commands exist and the module loads
+# - 1 otherwise
 bootstrap_command() {
 	local module="$1"
 	shift
@@ -74,6 +102,14 @@ bootstrap_command() {
 	return $?
 }
 
+# Parses guest arguments, loads the guest config, and runs the requested mode.
+#
+# Inputs:
+# - $@: guest options, VMID, and mode
+#
+# Returns:
+# - 0 when the mode succeeds or help is shown
+# - 1 on invalid arguments or failure
 _guest() {
 	bootstrap_command "guest.sh" jq ssh ssh-keygen tee mktemp || return 1
 	DRY_RUN="false"
@@ -119,7 +155,7 @@ _guest() {
 		shift
 	done
 
-	require_guest_and_load "_guest" "${vmid}" || return 1
+	load_guest_config "${vmid}" || return 1
 
 	case "${mode}" in
 	destroy)
@@ -127,6 +163,10 @@ _guest() {
 		return $?
 		;;
 	start | stop | restart)
+		if [[ "${GUEST_TYPE}" != "lxc" ]]; then
+			echo "_guest:: ${mode} is supported for lxc guests only" >&2
+			return 1
+		fi
 		guest_type_call power "${mode}"
 		return $?
 		;;
@@ -144,14 +184,21 @@ _guest() {
 	return $?
 }
 
+# Parses install arguments, loads the guest config, and runs the install.
+#
+# Inputs:
+# - $@: install options, VMID, and services
+#
+# Returns:
+# - 0 when the install completes or help is shown
+# - 1 on invalid arguments or failure
 _install() {
 	bootstrap_command "install.sh" jq ssh find || return 1
 	DRY_RUN="false"
 	FORCE="false"
 	SELECTED_PROGRAMS=()
 	local vmid=""
-	local service
-
+	local service=""
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-h | --help)
@@ -189,12 +236,20 @@ _install() {
 	done
 
 	export FORCE
-	require_guest_and_load "_install" "${vmid}" || return 1
+	load_guest_config "${vmid}" || return 1
 	run_install
 
 	return $?
 }
 
+# Parses backup arguments, loads the guest config, and runs the backup.
+#
+# Inputs:
+# - $@: backup options, VMID, and paths
+#
+# Returns:
+# - 0 when the backup completes or help is shown
+# - 1 on invalid arguments or failure
 _backup() {
 	bootstrap_command "backup.sh" jq rsync ssh date mktemp mkdir mv find || return 1
 	DRY_RUN="false"
@@ -230,20 +285,30 @@ _backup() {
 		shift
 	done
 
-	require_guest_and_load "_backup" "${vmid}" || return 1
+	load_guest_config "${vmid}" || return 1
 	if [[ -z "${BACKUPS_DIR:-}" ]]; then
 		BACKUPS_DIR="$(default_backups_dir)" || return 1
 	fi
 	validate_absolute_path "backups directory" "${BACKUPS_DIR}" || return 1
 	export BACKUPS_DIR
 	if [[ "${GUEST_TYPE}" == "opnsense" ]] && [[ "${DRY_RUN}" != "true" ]]; then
-		require_commands curl age sha256sum || return 1
+		require_commands curl age || return 1
 	fi
 	run_backup
 
 	return $?
 }
 
+# Runs one compose action for a guest after checking the arguments.
+#
+# Inputs:
+# - $1: VMID
+# - $2: compose action
+# - $3: optional service name
+#
+# Returns:
+# - 0 when the action succeeds
+# - 1 on invalid arguments or failure
 _compose() {
 	bootstrap_command "compose.sh" jq ssh || return 1
 	local vmid="${1:-}"
@@ -254,12 +319,21 @@ _compose() {
 		echo "_compose:: too many arguments" >&2
 		return 1
 	fi
-	require_guest_and_load "_compose" "${vmid}" || return 1
+	load_guest_config "${vmid}" || return 1
 	run_compose "${action}" "${service}"
 
 	return $?
 }
 
+# Runs one Proxmox action, or prints usage when no action is given.
+#
+# Inputs:
+# - $1: action name
+# - $2...: arguments passed to the action
+#
+# Returns:
+# - 0 when the action succeeds or usage is shown
+# - 1 for an unknown action or failure
 _proxmox() {
 	bootstrap_command "proxmox.sh" jq ssh || return 1
 	local action="${1:-}"
@@ -308,6 +382,10 @@ main() {
 		;;
 	proxmox)
 		_proxmox "$@"
+		;;
+	home)
+		blue_zone_home || return 1
+		printf '\n'
 		;;
 	*)
 		echo "main:: unknown command '${command}'" >&2

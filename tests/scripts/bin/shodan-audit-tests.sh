@@ -12,6 +12,9 @@ setup_file() {
 
 setup() {
 	load ../../helpers.sh
+	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
+	TMPDIR="${BATS_TEST_TMPDIR}"
+	export BLUE_ZONE_HOME TMPDIR
 	source "${SCRIPT}"
 	unset SHODAN_API_KEY
 
@@ -38,6 +41,62 @@ setup() {
 
 	run validate_config
 	[[ "${status}" -eq 0 ]]
+}
+
+@test "validate_config:: rejects CHANGEME SHODAN_API_KEY" {
+	SHODAN_API_KEY="CHANGEME"
+	export SHODAN_API_KEY
+
+	run validate_config
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"must not be CHANGEME"* ]]
+}
+
+@test "validate_config:: loads SHODAN_API_KEY from the blue-zone home secrets file" {
+	mkdir -p "${BLUE_ZONE_HOME}/shodan"
+	printf 'SHODAN_API_KEY=file-key\n' >"${BLUE_ZONE_HOME}/shodan/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/shodan/secrets.env"
+
+	validate_config
+	write_key_config
+	grep -Fxq 'data-urlencode = "key=file-key"' "${SHODAN_KEY_CONFIG}"
+}
+
+@test "validate_config:: rejects a shodan secrets file that is not mode 0600" {
+	mkdir -p "${BLUE_ZONE_HOME}/shodan"
+	printf 'SHODAN_API_KEY=file-key\n' >"${BLUE_ZONE_HOME}/shodan/secrets.env"
+	chmod 0644 "${BLUE_ZONE_HOME}/shodan/secrets.env"
+
+	run validate_config
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"must be mode 0600"* ]]
+}
+
+@test "shodan_get:: sends the key through curl -K and keeps it off argv" {
+	_setup_fake_root
+	_write_fake_bin curl <<'INNER'
+printf '%s\n' "$@" >"${FAKE_ROOT}/curl-args"
+previous=""
+for argument in "$@"; do
+	if [[ "${previous}" == "-K" ]]; then
+		cp "${argument}" "${FAKE_ROOT}/curl-config.seen"
+	fi
+
+	previous="${argument}"
+done
+
+printf '{}'
+INNER
+	SHODAN_API_KEY="test-key"
+	export SHODAN_API_KEY
+	write_key_config
+
+	run shodan_get /api-info
+	[[ "${status}" -eq 0 ]]
+	grep -Fxq -- '-K' "${FAKE_ROOT}/curl-args"
+
+	run ! grep -Fq -- 'test-key' "${FAKE_ROOT}/curl-args"
+	grep -Fxq 'data-urlencode = "key=test-key"' "${FAKE_ROOT}/curl-config.seen"
 }
 
 @test "validate_ipv4:: accepts a valid address" {

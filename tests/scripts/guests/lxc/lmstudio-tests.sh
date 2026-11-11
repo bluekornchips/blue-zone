@@ -28,6 +28,10 @@ chmod 0755 "${HOME}/.lmstudio/bin/lms"
 SCRIPT
 	LMSTUDIO_INSTALL_SHA256="$(sha256sum "${LMSTUDIO_INSTALL_FIXTURE}" | awk '{print $1}')"
 	export TMPDIR LMSTUDIO_INSTALL_FIXTURE LMSTUDIO_EXEC_MARKER LMSTUDIO_INSTALL_SHA256
+	NVIDIA_INSTALLER_FIXTURE="${BATS_TEST_TMPDIR}/nvidia-installer-fixture.run"
+	printf 'mock NVIDIA installer\n' >"${NVIDIA_INSTALLER_FIXTURE}"
+	NVIDIA_DRIVER_SHA256="$(sha256sum "${NVIDIA_INSTALLER_FIXTURE}" | awk '{print $1}')"
+	export NVIDIA_INSTALLER_FIXTURE NVIDIA_DRIVER_SHA256
 	_write_fake_bin apt-get <<'EOF'
 exit 0
 EOF
@@ -45,17 +49,8 @@ case "$*" in
 *"lmstudio.ai/install.sh"*)
 	cp "${LMSTUDIO_INSTALL_FIXTURE}" "${output}"
 	;;
-*".run.sha256sum"*)
-	installer="${output%.sha256sum}"
-	filename="${installer##*/}"
-	if [[ "${NVIDIA_CHECKSUM_MISMATCH:-}" == "1" ]]; then
-		printf '%064d  %s\n' 0 "${filename}" >"${output}"
-	else
-		printf '%s  %s\n' "$(sha256sum "${installer}" | awk '{print $1}')" "${filename}" >"${output}"
-	fi
-	;;
 *".run"*)
-	printf 'mock NVIDIA installer\n' >"${output}"
+	cp "${NVIDIA_INSTALLER_FIXTURE}" "${output}"
 	;;
 *)
 	exit 1
@@ -81,22 +76,36 @@ EOF
 
 	run install_nvidia_userspace_guest
 	[[ "${status}" -eq 0 ]]
-	! compgen -G "${TMPDIR}/nvidia-userspace.*" >/dev/null
+
+	run ! compgen -G "${TMPDIR}/nvidia-userspace.*" >/dev/null
 	_assert_fake_call "sh <${TMPDIR}/nvidia-userspace."
 }
 
-@test "install_nvidia_userspace_guest:: rejects checksum mismatch without execution" {
+@test "install_nvidia_userspace_guest:: rejects installer that does not match the pinned digest" {
 	_write_fake_bin sh <<'EOF'
 exit 0
 EOF
 	NVIDIA_DRIVER_VERSION="570.86.16"
-	NVIDIA_CHECKSUM_MISMATCH=1
-	export NVIDIA_DRIVER_VERSION NVIDIA_CHECKSUM_MISMATCH
+	NVIDIA_DRIVER_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+	export NVIDIA_DRIVER_VERSION NVIDIA_DRIVER_SHA256
 
 	run install_nvidia_userspace_guest
 	[[ "${status}" -eq 1 ]]
-	! compgen -G "${TMPDIR}/nvidia-userspace.*" >/dev/null
+
+	run ! compgen -G "${TMPDIR}/nvidia-userspace.*" >/dev/null
 	_assert_no_fake_call "sh <"
+}
+
+@test "install_nvidia_userspace_guest:: refuses an unpinned digest before any download" {
+	NVIDIA_DRIVER_VERSION="570.86.16"
+	NVIDIA_DRIVER_SHA256=""
+	export NVIDIA_DRIVER_VERSION NVIDIA_DRIVER_SHA256
+
+	run install_nvidia_userspace_guest
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"NVIDIA_DRIVER_SHA256 must be a SHA-256 digest"* ]]
+	_assert_no_fake_call "curl <"
+	_assert_no_fake_call "apt-get <"
 }
 
 @test "install_lmstudio_guest:: writes network bind enabled service" {
@@ -111,9 +120,11 @@ EOF
 	[[ -e "${LMSTUDIO_EXEC_MARKER}" ]]
 	grep -Fq -- "server start --bind 0.0.0.0 --port 1234" \
 		"${LMSTUDIO_SYSTEMD_DIR}/lmstudio.service"
-	! grep -Fq -- "EnvironmentFile=" "${LMSTUDIO_SYSTEMD_DIR}/lmstudio.service"
+
+	run ! grep -Fq -- "EnvironmentFile=" "${LMSTUDIO_SYSTEMD_DIR}/lmstudio.service"
 	_assert_fake_call "systemctl <enable> <--now> <lmstudio.service>"
-	! compgen -G "${TMPDIR}/lmstudio-install.*" >/dev/null
+
+	run ! compgen -G "${TMPDIR}/lmstudio-install.*" >/dev/null
 }
 
 @test "install_lmstudio_guest:: rejects checksum mismatch without execution" {
@@ -127,5 +138,6 @@ EOF
 	[[ "${status}" -eq 1 ]]
 	[[ ! -e "${LMSTUDIO_EXEC_MARKER}" ]]
 	[[ ! -e "${LMSTUDIO_HOME}/bin/lms" ]]
-	! compgen -G "${TMPDIR}/lmstudio-install.*" >/dev/null
+
+	run ! compgen -G "${TMPDIR}/lmstudio-install.*" >/dev/null
 }

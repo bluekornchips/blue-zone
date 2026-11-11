@@ -11,7 +11,9 @@
 #
 # Reads environment:
 # - PVE_HOST
-# - BLUE_ZONE_SSH_CONFIG
+#
+# Side Effects:
+# - Writes the derived SSH config through build_ssh_args
 #
 # Returns:
 # - 0 when the remote write succeeds
@@ -19,16 +21,13 @@
 pve_write_file() {
 	local remote_path="$1"
 	local local_path="$2"
-	local ssh_args=(-o BatchMode=yes -o ConnectTimeout=10)
-	local remote_q
 
-	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
-		ssh_args+=(-F "${BLUE_ZONE_SSH_CONFIG}")
-	fi
-	printf -v remote_q '%q' "${remote_path}"
+	build_ssh_args || return 1
+	local remote_q
+	remote_q="$(printf '%q' "${remote_path}")" || return 1
 	# remote_q is already shell-escaped via printf %q for the remote shell.
 	# shellcheck disable=SC2029
-	ssh "${ssh_args[@]}" "${PVE_HOST}" "cat >${remote_q} && chmod 0600 ${remote_q}" <"${local_path}"
+	ssh "${SSH_ARGS[@]}" "${PVE_HOST}" "cat >${remote_q} && chmod 0600 ${remote_q}" <"${local_path}"
 
 	return $?
 }
@@ -36,7 +35,7 @@ pve_write_file() {
 # Best-effort remove of a remote temp secrets file created by this module.
 pve_remove_remote_secrets() {
 	local remote_path="$1"
-	local remote_q
+	local remote_q=""
 
 	printf -v remote_q '%q' "${remote_path}"
 	# shellcheck disable=SC2029
@@ -59,7 +58,6 @@ pve_remove_remote_secrets() {
 pve_upload_secrets() {
 	local local_secrets="$1"
 	local remote_secrets
-
 	remote_secrets="$(pve_ssh 'mktemp /tmp/blue-zone-pve-secrets.XXXXXX')" || return 1
 	remote_secrets="$(printf '%s' "${remote_secrets}" | tr -d '\r\n')"
 	if [[ -z "${remote_secrets}" || "${remote_secrets}" != /* ]]; then
@@ -108,7 +106,7 @@ pve_run_remote_script() {
 # - Optional -- followed by remote argv for the bundled entry script
 #
 # Reads environment:
-# - PVE_HOST, REPO_ROOT, BLUE_ZONE_SSH_CONFIG
+# - PVE_HOST, REPO_ROOT
 #
 # Returns:
 # - 0 on success
@@ -118,15 +116,9 @@ pve_run_remote_files() {
 	local files=()
 	local args=()
 	local collecting="files"
-	local token
-	local bundle
-	local script_base64
-	local runner
-	local remote_command
 	local remote_args=()
-
 	while [[ $# -gt 0 ]]; do
-		token="$1"
+		local token="$1"
 		shift
 		case "${token}" in
 		--env)
@@ -151,23 +143,30 @@ pve_run_remote_files() {
 		return 1
 	fi
 
+	local bundle
 	bundle="$(bundle_files_to_temp "${files[@]}")" || return 1
+	local script_base64
 	script_base64="$(base64_encode_file "${bundle}")" || {
 		rm -f "${bundle}"
 		return 1
 	}
+
 	rm -f "${bundle}"
 
+	local runner
 	runner="$(cat "${REPO_ROOT}/scripts/remote/run-script.sh")" || return 1
 	remote_args=(bash -c "${runner}" run-script "${script_base64}")
 	if [[ "${#args[@]}" -gt 0 ]]; then
 		remote_args+=("${args[@]}")
 	fi
+
+	local remote_command
 	if [[ "${#env_assignments[@]}" -gt 0 ]]; then
 		remote_command="$(remote_shell_cmd env "${env_assignments[@]}" "${remote_args[@]}")" || return 1
 	else
 		remote_command="$(remote_shell_cmd "${remote_args[@]}")" || return 1
 	fi
+
 	pve_ssh "${remote_command}"
 
 	return $?

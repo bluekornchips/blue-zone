@@ -25,6 +25,16 @@ GUEST_CONFIG=""
 VM_CONFIG_RESULT=""
 CREATED_GUEST="false"
 
+# Records that this run created a guest so the EXIT trap can remove it.
+#
+# Inputs:
+# - $1: journal kind
+#
+# Side Effects:
+# - Sets CREATED_GUEST to true for the guest kind
+#
+# Returns:
+# - 0 always
 journal_record() {
 	local kind="$1"
 
@@ -38,6 +48,13 @@ journal_record() {
 	return 0
 }
 
+# Removes the guest created by this run when the script exits with an error.
+#
+# Side Effects:
+# - Stops and purges the created guest when CREATED_GUEST is true
+#
+# Returns:
+# - 0 always
 cleanup_on_exit() {
 	local status=$?
 
@@ -57,8 +74,9 @@ main() {
 	require_preflight_commands || return 1
 	preflight_all || return 1
 	ensure_guest || return 1
+	printf 'CREATED_GUEST=%s\n' "${CREATED_GUEST}"
 
-	return $?
+	return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

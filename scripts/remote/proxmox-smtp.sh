@@ -37,6 +37,11 @@ load_secrets() {
 	return 0
 }
 
+# Checks that every SMTP secret variable is set.
+#
+# Returns:
+# - 0 when every variable is set
+# - 1 when a variable is missing
 validate_secrets() {
 	require_var SMTP_NAME || return 1
 	require_var SMTP_SERVER || return 1
@@ -59,7 +64,16 @@ validate_secrets() {
 	return 0
 }
 
+# Create or update the SMTP endpoint and matcher with pvesh, then disable the stock default matcher.
+#
+# Side Effects:
+# - Writes Proxmox notification endpoints and matchers through pvesh
+#
+# Returns:
+# - 0 when every pvesh call succeeds
+# - 1 when a pvesh call fails
 apply_notifications() {
+	# pvesh takes --password as an argument, so the value is visible in the process list during each call.
 	local smtp_args=(
 		--server "${SMTP_SERVER}"
 		--port "${SMTP_PORT}"

@@ -18,16 +18,15 @@ vmid=200
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/guests/${vmid}"
 cp -a examples/guests/opnsense/. "${home}/guests/${vmid}/"
-chmod 600 \
-  "${home}/guests/${vmid}/secrets.env" \
-  "${home}/guests/${vmid}/opnsense/secrets.env"
+chmod 600 "${home}/guests/${vmid}/opnsense/secrets.env"
 # Place age-encrypted config at guests/${vmid}/opnsense/config.xml.age
 ./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
 ./scripts/bin/blue-zone.sh backup "${vmid}" --dry-run
 ```
 
-Restore decrypts with `AGE_IDENTITY`, streams XML over SSH, installs
-`/conf/config.xml` through the guest agent, then reboots. If guest-exec fails,
+Restore decrypts with `AGE_IDENTITY`, or `keys/age.txt` under the blue-zone home
+when unset. It uploads the XML to the node over SSH, installs `/conf/config.xml`
+through the guest agent, then reboots. If guest-exec fails,
 use the console importer with the attached ISO as the manual fallback.
 
 `--force` for OPNsense is controlled downtime. It verifies

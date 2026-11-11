@@ -35,13 +35,18 @@ setup() {
 }
 
 # Guest SSH stub that logs argv and answers via SSH_* env knobs.
+# SSH_REMOTE_SHA256 is the digest reported for any guest sha256sum call.
 _setup_install_ssh() {
 	: >"${BATS_TEST_TMPDIR}/install.calls"
 	_write_fake_bin ssh <<'EOF'
 printf '%s\n' "$*" >>"${BATS_TEST_TMPDIR}/install.calls"
 line="$*"
-if [[ "${line}" == *"test -e"* ]]; then
+if [[ "${line}" == *"test -e"* || "${line}" == *"test -f"* ]]; then
 	exit "${SSH_TEST_E:-1}"
+fi
+if [[ "${line}" == *"sha256sum"* ]]; then
+	printf '%s  mock\n' "${SSH_REMOTE_SHA256:-}"
+	exit 0
 fi
 if [[ "${line}" == *"mktemp"* ]]; then
 	if [[ "${line}" == *"blue-zone-install"* ]]; then
@@ -159,6 +164,57 @@ EOF
 		"/opt/blue-zone/data/forgejo/docker-compose.yaml" </dev/null
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"declined to overwrite"* ]]
+	run grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
+	[[ "${status}" -ne 0 ]]
+}
+
+@test "copy_file:: prompts when the guest copy differs from the source" {
+	SSH_TEST_E=0
+	SSH_REMOTE_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+	SSH_MKTEMP_PATH="/opt/blue-zone/data/forgejo/.blue-zone-copy.mock"
+	SSH_MKTEMP_BACKUP="/opt/blue-zone/data/forgejo/.blue-zone-backup.mock"
+	export SSH_TEST_E SSH_REMOTE_SHA256 SSH_MKTEMP_PATH SSH_MKTEMP_BACKUP
+	_setup_install_ssh
+
+	run copy_file \
+		"config/service/forgejo/docker-compose.yaml" \
+		"/opt/blue-zone/data/forgejo/docker-compose.yaml" <<<"y"
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"overwrite?"* ]]
+	grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
+}
+
+@test "copy_file:: skips an unchanged destination without prompting" {
+	local digest
+	digest="$(sha256_file "${REPO_ROOT}/config/service/forgejo/docker-compose.yaml")"
+	SSH_TEST_E=0
+	SSH_REMOTE_SHA256="${digest}"
+	export SSH_TEST_E SSH_REMOTE_SHA256
+	_setup_install_ssh
+
+	run copy_file \
+		"config/service/forgejo/docker-compose.yaml" \
+		"/opt/blue-zone/data/forgejo/docker-compose.yaml" </dev/null
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"already matches"* ]]
+	[[ "${output}" != *"overwrite?"* ]]
+	run grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
+	[[ "${status}" -ne 0 ]]
+}
+
+@test "publish_selected_services:: skips a tracked file whose guest copy matches" {
+	local digest
+	digest="$(sha256_file "${REPO_ROOT}/config/service/forgejo/docker-compose.yaml")"
+	SELECTED_PROGRAMS=(forgejo)
+	SSH_TEST_E=0
+	SSH_REMOTE_SHA256="${digest}"
+	export SELECTED_PROGRAMS SSH_TEST_E SSH_REMOTE_SHA256
+	_setup_install_ssh
+
+	run publish_selected_services
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"already matches"* ]]
+	[[ "${output}" != *"overwrite?"* ]]
 	run grep -Fq -- "mv" "${BATS_TEST_TMPDIR}/install.calls"
 	[[ "${status}" -ne 0 ]]
 }

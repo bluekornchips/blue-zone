@@ -39,7 +39,15 @@ guest_dry_run_notes() {
 	return 0
 }
 
-# Collect KEY=VAL env assignments for remote provision into GUEST_PROVISION_ENV.
+# Collect KEY=VAL assignments for remote provision. Plain values go to
+# GUEST_PROVISION_ENV, secrets to GUEST_PROVISION_SECRETS.
+#
+# Side Effects:
+# - Sets GUEST_PROVISION_ENV and GUEST_PROVISION_SECRETS
+#
+# Returns:
+# - 0 when the type hook succeeds
+# - 1 when the type hook fails
 guest_provision_env() {
 	GUEST_PROVISION_ENV=(
 		"MEMORY_MB=${MEMORY_MB}"
@@ -47,7 +55,46 @@ guest_provision_env() {
 		"STATIC_IP=${STATIC_IP:-}"
 		"GATEWAY=${GATEWAY:-}"
 	)
+	GUEST_PROVISION_SECRETS=()
 	guest_type_call provision_env || return 1
+
+	return 0
+}
+
+# Upload GUEST_PROVISION_SECRETS to a 0600 file on PVE_HOST.
+#
+# Each line is a literal KEY=VAL. The node reads the file without evaluating
+# it and deletes it, so secret values never reach an ssh command line.
+#
+# Reads environment:
+# - GUEST_PROVISION_SECRETS
+#
+# Side Effects:
+# - Writes a local temp file and removes it before returning
+# - Creates a remote temp file that the provisioner deletes
+#
+# Outputs:
+# - remote secrets path on stdout
+#
+# Returns:
+# - 0 when the file is uploaded
+# - 1 when the local file or upload fails
+guest_upload_provision_secrets() {
+	local local_secrets
+	local_secrets="$(mktemp "${TMPDIR:-/tmp}/blue-zone-guest-secrets.XXXXXX")" || return 1
+	local assignment
+	for assignment in "${GUEST_PROVISION_SECRETS[@]}"; do
+		printf '%s=%s\n' "${assignment%%=*}" "${assignment#*=}" >>"${local_secrets}"
+	done
+
+	local remote_secrets
+	remote_secrets="$(pve_upload_secrets "${local_secrets}")" || {
+		rm -f "${local_secrets}"
+		return 1
+	}
+
+	rm -f "${local_secrets}"
+	printf '%s' "${remote_secrets}"
 
 	return 0
 }
@@ -153,17 +200,18 @@ wait_cloud_init() {
 #
 # Returns:
 # - 0 when the hint prints
-# - 1 when the shared key path cannot be resolved
+# - 1 when the key or derived config path cannot be resolved
 guest_ssh_hint() {
 	local key_path
-
 	key_path="$(ssh_key_path)" || return 1
-	echo "run_guest:: connect with ssh ${GUEST_NAME} or ssh -i ${key_path} ${GUEST_USER}@${GUEST_NAME}"
+	local config_path
+	config_path="$(ssh_config_path)" || return 1
+	echo "run_guest:: connect with ssh -F ${config_path} -i ${key_path} ${GUEST_USER}@${GUEST_NAME}"
 
 	return 0
 }
 
-# Reset stale known_hosts, wait for SSH, then print the shared-key connect hint.
+# Wait for SSH on an OpenSSH Host alias, then print the shared-key connect hint.
 #
 # Inputs:
 # - $1: OpenSSH Host alias for the guest
@@ -174,7 +222,6 @@ guest_ssh_hint() {
 guest_wait_ssh_ready() {
 	local host="$1"
 
-	reset_guest_known_hosts "${host}" || return 1
 	wait_guest_ssh "${host}" || return 1
 	guest_ssh_hint || return 1
 
@@ -184,7 +231,11 @@ guest_wait_ssh_ready() {
 # Provision one managed guest on PVE_HOST.
 #
 # Side Effects:
+# - Creates the shared lab key when missing, on the provisioning path only
+# - Uploads provisioning secrets to a 0600 file on PVE_HOST and removes it after the run
 # - Bundles and runs the type provisioner over SSH
+# - Sets and exports GUEST_CREATED_THIS_RUN
+# - Clears known_hosts pins for GUEST_NAME when this run created the guest
 # - Runs type post_provision hook
 #
 # Returns:
@@ -207,14 +258,36 @@ run_guest() {
 		env_args+=(--env "${assignment}")
 	done
 
+	local remote_secrets=""
+	if [[ "${#GUEST_PROVISION_SECRETS[@]}" -gt 0 ]]; then
+		remote_secrets="$(guest_upload_provision_secrets)" || return 1
+		env_args+=(--env "SECRETS_FILE=${remote_secrets}")
+	fi
+
 	echo "run_guest:: provision VMID ${GUEST_VMID} on ${PVE_HOST}"
-	if ! pve_run_remote_files \
+	local remote_output=""
+	local remote_status=0
+	remote_output="$(pve_run_remote_files \
 		"${env_args[@]}" \
 		"${GUEST_PROVISION_FILES[@]}" \
 		-- \
-		"${GUEST_REMOTE_ARGS[@]}"; then
+		"${GUEST_REMOTE_ARGS[@]}" 2>&1)" || remote_status=$?
+	if [[ -n "${remote_secrets}" ]]; then
+		pve_remove_remote_secrets "${remote_secrets}"
+	fi
+
+	if [[ "${remote_status}" -ne 0 ]]; then
+		printf '%s\n' "${remote_output}" >&2
 		echo "run_guest:: remote provision failed" >&2
 		return 1
+	fi
+
+	printf '%s\n' "${remote_output}"
+	GUEST_CREATED_THIS_RUN="false"
+	export GUEST_CREATED_THIS_RUN
+	if printf '%s\n' "${remote_output}" | grep -Eq '^CREATED_GUEST=true$'; then
+		GUEST_CREATED_THIS_RUN="true"
+		reset_guest_known_hosts "${GUEST_NAME}" || return 1
 	fi
 
 	guest_type_call post_provision || return 1
@@ -235,10 +308,10 @@ run_guest() {
 # - 1 on failure
 destroy_guest() {
 	local ignore_name="${1:-false}"
-	local backend
-	local detach
+	local detach=""
 	local scope="marker, name, and non-template status"
 
+	local backend
 	case "${GUEST_TYPE}" in
 	lxc)
 		backend="pct"

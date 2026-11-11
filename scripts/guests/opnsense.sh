@@ -22,11 +22,11 @@ guest_opnsense_parse_config() {
 	fi
 
 	local index=0
-	local bridge
-	local model
 	while [[ "${index}" -lt "${nic_count}" ]]; do
+		local bridge
 		bridge="$(jq -er --argjson i "${index}" \
 			'.[$i].bridge | select(type == "string")' <<<"${GUEST_CONFIG_NICS_JSON}")" || return 1
+		local model
 		model="$(jq -er --argjson i "${index}" \
 			'.[$i].model // "virtio" | select(type == "string")' <<<"${GUEST_CONFIG_NICS_JSON}")" || return 1
 		validate_bridge_name "${bridge}" || return 1
@@ -40,6 +40,14 @@ guest_opnsense_parse_config() {
 	return 0
 }
 
+# Checks that a forced OPNsense restore has an encrypted config backup to restore from.
+#
+# Side Effects:
+# - Writes the missing file message to stderr
+#
+# Returns:
+# - 0 when config.xml.age exists
+# - 1 otherwise
 guest_opnsense_force_preflight() {
 	local encrypted
 	encrypted="$(guest_dir "${GUEST_VMID}")/opnsense/config.xml.age" || return 1
@@ -52,6 +60,13 @@ guest_opnsense_force_preflight() {
 	return 0
 }
 
+# Prints the dry-run note for the OPNsense config restore.
+#
+# Outputs:
+# - Dry-run note on stdout
+#
+# Returns:
+# - 0 always
 guest_opnsense_dry_run_notes() {
 	echo "run_guest:: dry-run; would restore encrypted OPNsense config via guest agent"
 
@@ -93,7 +108,23 @@ guest_opnsense_remote_args() {
 	return 0
 }
 
+# Restore encrypted config only when this run created the guest.
+#
+# Reads environment:
+# - GUEST_CREATED_THIS_RUN, REPO_ROOT
+#
+# Side Effects:
+# - Decrypts and restores config.xml via the guest agent when created this run
+#
+# Returns:
+# - 0 when restore is skipped or completes
+# - 1 on restore failure
 guest_opnsense_post_provision() {
+	if [[ "${GUEST_CREATED_THIS_RUN:-false}" != "true" ]]; then
+		echo "run_guest:: OPNsense guest already present; skip config restore"
+		return 0
+	fi
+
 	# shellcheck disable=SC1091
 	source "${REPO_ROOT}/scripts/guests/opnsense/restore-config.sh" || return 1
 	restore_opnsense_config || return 1

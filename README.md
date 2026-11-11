@@ -27,9 +27,10 @@ Workstation:
 - OpenSSH
 - rsync
 - find
+- `sha256sum` or `shasum` for install and backup digests
 - curl and age for OPNsense API backups
 - Docker with the Compose plugin for validation
-- Bats, ShellCheck, and shfmt for development
+- Bats 1.5 or newer, ShellCheck, and shfmt for development
 
 Proxmox node:
 
@@ -37,7 +38,7 @@ Proxmox node:
 - wget
 - libguestfs-tools
 - jq
-- curl for Tailscale install
+- `nvidia-smi` for the LM Studio profile
 - genisoimage or mkisofs for OPNsense config restore
 
 Guest baseline for Debian VM profiles is Debian 12 bookworm amd64 with Docker
@@ -45,13 +46,15 @@ Compose on the guest. LXC profiles use unprivileged Debian containers. OPNsense
 uses a separate FreeBSD lifecycle.
 
 `pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
-Define the Proxmox alias in SSH config with `HostName` set; it must connect as
+Define the Proxmox alias in `~/.ssh/config` with `HostName` set; it must connect as
 `root` with an SSH key and `BatchMode`. One shared lab key at
 `~/.config/blue-zone/ssh/blue-zone_ed25519` is created when missing and reused for
 every Debian VM and LXC guest. When guest `config.json` sets `ip`, blue-zone
-writes a marked guest `Host` block into `${BLUE_ZONE_SSH_CONFIG:-~/.ssh/config}`
-with that same `IdentityFile`. Guests without `ip` still need a hand-written
-guest `Host` block that points at the shared key.
+writes a `Host` block for `name` into the derived config,
+`${BLUE_ZONE_HOME}/ssh/config`, with that same `IdentityFile`. Guests without `ip`
+still need a hand-written `Host` block with `HostName` in `~/.ssh/config`.
+blue-zone passes `-F` to every SSH call and every rsync call to a guest, so plain
+`ssh` and `rsync` need `-F` to reach a guest with `ip`.
 
 ## Private configuration
 
@@ -62,10 +65,16 @@ The default workstation tree is:
   ssh/
     blue-zone_ed25519
     blue-zone_ed25519.pub
+    config
+    known_hosts
   backups/<epoch>/
+  keys/
+    age.txt
   proxmox/
     secrets.env
     notifications.json
+  shodan/
+    secrets.env
   guests/<vmid>/
     config.json
     backup-paths.json
@@ -73,9 +82,6 @@ The default workstation tree is:
     opnsense/secrets.env
     opnsense/config.xml.age
 ```
-
-Guest identity used to live in `guest.json`. Rename that file to `config.json`
-when updating an existing home tree.
 
 Tracked examples are named by profile under `examples/guests/`. Sample
 VMIDs and copy steps for each profile are in [docs/guests.md](docs/guests.md).
@@ -104,33 +110,34 @@ chmod 0600 \
   "${home}/guests/100/frigate/secrets.env" \
   "${home}/guests/101/tailscale/secrets.env" \
   "${home}/guests/103/syncthing/secrets.env" \
-  "${home}/guests/200/secrets.env" \
   "${home}/guests/200/opnsense/secrets.env"
 ```
 
 Edit those copies. Set `pve_host` to an OpenSSH `Host` alias that already
 defines `HostName` and `User root` in `~/.ssh/config`. Set `name` to the guest
-SSH alias; when `ip` is set, blue-zone writes that guest `Host` block for you.
-For debian and LXC guests, SSH `User` must be `root`. Guest `ip` and `gateway`
-may still use documentation addresses such as `203.0.113.10`. Do not put
-operator config in the checkout.
+SSH alias; when `ip` is set, blue-zone writes that guest `Host` block into the
+derived config. blue-zone logs in to Debian and LXC guests as `root`. Guest `ip`
+and `gateway` may still use documentation addresses such as `203.0.113.10`. Do
+not put operator config in the checkout.
 
-Managed guests start at boot (`onboot=1`). Template 9000 is baked lean: 1 GiB
-RAM, 1 core, and the cloud image grown by 8 GiB. An existing larger template
-is not resized; destroy and recreate that template if you want the new size.
+Managed guests set `onboot=1` so they start with the node. Template 9000 is
+created with 1 GiB RAM, 1 core, and a disk grown by 8 GiB. An existing template
+keeps its size. `guest destroy` refuses templates, so remove an existing template
+by hand on the node to recreate it at the current size.
 
-LXC profiles keep a disposable root on `local-lvm` and persist only profile
-state under `/var/lib/blue-zone/guests/<vmid>/<profile>` on the Proxmox host.
+LXC profiles keep a disposable root on the configured storage, `local-lvm` by
+default, and persist only profile state under
+`/var/lib/blue-zone/guests/<vmid>/<profile>` on the Proxmox host.
 OPNsense stays a rebuildable FreeBSD VM; FreeBSD cannot run in LXC.
 
-Root on Proxmox is key-only. Debian and LXC guests all use the same shared lab
-key at `~/.config/blue-zone/ssh/blue-zone_ed25519`. Provision creates that key when
-missing, installs the public key into each guest, and clears stale
-`known_hosts` entries for the guest alias and IP on reconnect. For a local lab
-it is fine to point the Proxmox `Host` at that same `IdentityFile` too.
+Root on Proxmox is key-only after `proxmox setup`. Debian and LXC guests all use
+the same shared lab key at `~/.config/blue-zone/ssh/blue-zone_ed25519`. Provision
+creates that key when missing and installs its public key into each guest. A run
+that creates a guest, and a destroy, clear that guest's alias and HostName from
+`known_hosts`. For a local lab it is fine to point the Proxmox `Host` at that
+same `IdentityFile` too.
 
-Example SSH config for the Proxmox node. Guest blocks with `ip` set are written
-by blue-zone and reuse the shared key:
+Example `~/.ssh/config` entry for the Proxmox node:
 
 ```text
 Host pve-node
@@ -144,6 +151,33 @@ Host pve-node
 Every completed backup contains `manifest.json` with the epoch, guest type,
 provider, and source paths. See [docs/restore.md](docs/restore.md) before
 relying on a backup.
+
+## Portability
+
+Copy `${BLUE_ZONE_HOME}` to another workstation as a directory or tar archive
+with modes kept, so the `0600` secrets stay `0600`. The default home is
+`~/.config/blue-zone`:
+
+```bash
+# old workstation
+tar -C ~/.config -cf blue-zone.tar blue-zone
+# new workstation, after copying blue-zone.tar
+tar -C ~/.config -xpf blue-zone.tar
+```
+
+On the new workstation:
+
+1. Set `BLUE_ZONE_HOME` to the absolute path of the copied tree when it is not
+   `~/.config/blue-zone`.
+2. Confirm `~/.ssh/config` defines the `pve_host` alias with `HostName` and
+   `User root`. The derived `${BLUE_ZONE_HOME}/ssh/config` already includes
+   `~/.ssh/config`, so `~/.ssh/config` needs no Include line.
+3. Run the guest and backup dry runs:
+
+```bash
+./scripts/bin/blue-zone.sh guest 100 --dry-run
+./scripts/bin/blue-zone.sh backup 100 --dry-run
+```
 
 ## Commands
 
@@ -194,7 +228,7 @@ Guests and templates without the managed tag are never adopted. Audit and
 handle such resources by hand before use.
 
 `--force` runs the same guarded destroy before provisioning. It cannot target
-a second VMID. For OPNsense, `--force` also requires a fresh
+a second VMID. For OPNsense, `--force` also requires an existing
 `opnsense/config.xml.age` before replacement.
 
 ## Proxmox node setup

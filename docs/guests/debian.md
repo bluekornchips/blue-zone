@@ -26,7 +26,9 @@ The Docker Compose examples are Forgejo and Frigate with two generic cameras.
 Tailscale and LM Studio are LXC guest profiles provisioned by `guest`, not Compose
 install targets. Frigate uses the official standard
 `ghcr.io/blakeblackshear/frigate:stable` image and the basic Docker Compose
-layout from its installation guide.
+layout from its installation guide. Forgejo publishes SSH and HTTP on
+`127.0.0.1` inside the guest. Reach it through the guest host or a reverse
+proxy. After the first-run wizard, set `INSTALL_LOCK` in the Forgejo config.
 
 Workstation environment variables do not reach Compose over SSH. Each service
 Compose run uses that service's staging directory as the project directory, so
@@ -68,9 +70,9 @@ at 5 FPS on the small substreams only, with contrast motion and score filters.
 make deploy VMID=100 SERVICE=frigate
 ```
 
-Install always overwrites a destination file that already exists. Without
-`--force` it asks first on stderr; answer `y` or `yes` on stdin to proceed.
-`--force` skips that prompt.
+Install skips a guest file whose SHA-256 digest already matches the local file.
+When the digest differs, install asks first on stderr; answer `y` or `yes` on
+stdin to overwrite. `--force` overwrites without that prompt.
 
 On first boot with no users, Frigate prints an admin password to the container
 log. Read it with:
@@ -119,6 +121,12 @@ make start VMID=100
 make restart VMID=100 SERVICE=frigate
 make destroy VMID=100
 ```
+
+`create`, `destroy`, `start`, `stop`, `restart`, `logs`, and `deploy` require
+`VMID=`. `logs` also requires `SERVICE=`, and `deploy` requires it on a Debian
+guest. On a Debian guest, `make deploy` runs `install --force` and then
+`compose create`, joined with `&&`, so compose runs only after install succeeds.
+On an `lxc` guest, `make deploy` runs `guest <vmid> --force` instead.
 
 On a Debian service guest, `make start`, `make stop`, and `make restart` only
 act on Compose containers inside the guest, never on the Proxmox VM itself.

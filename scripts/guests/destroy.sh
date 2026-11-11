@@ -53,12 +53,28 @@ verify_ownership() {
 	return 0
 }
 
+# Stops the guest for the current VMID through the backend.
+#
+# Returns:
+# - 0 when the backend stop succeeds
+# - Nonzero otherwise
 stop_guest() {
 	proxmox_stop_guest "${BACKEND}" "${VMID}" stop_guest
 
 	return $?
 }
 
+# Detaches the scsi2 data disk from a QEMU guest before it is destroyed.
+#
+# Inputs:
+# - $1: guest config text
+#
+# Side Effects:
+# - Detaches scsi2 when the config lists it
+#
+# Returns:
+# - 0 when nothing needs detaching or the detach succeeds
+# - 1 when qm set fails
 detach_data_disk() {
 	local config="$1"
 
@@ -72,6 +88,14 @@ detach_data_disk() {
 	return 0
 }
 
+# Removes the vendor snippet for a QEMU guest.
+#
+# Side Effects:
+# - Deletes the vendor snippet file for SNIPPET_NAME
+#
+# Returns:
+# - 0 for LXC guests or when the snippet is removed
+# - 1 when the removal fails
 remove_vendor_snippet() {
 	if [[ "${BACKEND}" != "qm" ]]; then
 		return 0
@@ -83,6 +107,14 @@ remove_vendor_snippet() {
 	return 0
 }
 
+# Destroys the guest for the current VMID with the backend.
+#
+# Side Effects:
+# - Destroys the guest and its disks
+#
+# Returns:
+# - 0 when the guest is destroyed
+# - 1 when the backend fails or is unsupported
 destroy_guest_instance() {
 	case "${BACKEND}" in
 	qm)

@@ -9,17 +9,46 @@
 
 SYSCTL_DROP_IN="${SYSCTL_DROP_IN:-/etc/sysctl.d/99-blue-zone-tailscale-exit.conf}"
 
+# Persist IPv4 and IPv6 forwarding in SYSCTL_DROP_IN, then load all sysctl files.
+#
+# Side Effects:
+# - Writes SYSCTL_DROP_IN
+# - Runs sysctl --system
+#
+# Returns:
+# - 0 when forwarding is applied
+# - 1 on failure
 enable_ip_forwarding() {
 	mkdir -p "$(dirname "${SYSCTL_DROP_IN}")" || return 1
-	cat >"${SYSCTL_DROP_IN}" <<EOF
+	local sysctl_temp
+	sysctl_temp="$(mktemp "${SYSCTL_DROP_IN}.XXXXXX")" || return 1
+	if ! cat >"${sysctl_temp}" <<EOF
 net.ipv4.ip_forward=1
 net.ipv6.conf.all.forwarding=1
 EOF
+	then
+		rm -f "${sysctl_temp}"
+		return 1
+	fi
+
+	mv -f "${sysctl_temp}" "${SYSCTL_DROP_IN}" || {
+		rm -f "${sysctl_temp}"
+		return 1
+	}
+
 	sysctl --system >/dev/null || return 1
 
 	return 0
 }
 
+# Advertises this host as an exit node and the LAN route with the exit tag.
+#
+# Side Effects:
+# - Runs tailscale set with the exit node, route, and tag flags
+#
+# Returns:
+# - 0 when tailscale set succeeds
+# - 1 otherwise
 advertise_exit_node() {
 	tailscale set \
 		--advertise-exit-node \

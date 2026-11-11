@@ -27,7 +27,8 @@ setup() {
 	[[ "${output}" == *"backup"* ]]
 	[[ "${output}" == *"compose"* ]]
 	[[ "${output}" == *"proxmox"* ]]
-	[[ "${output}" == *"guest <vmid> [start|stop|restart|destroy|--force]"* ]]
+	[[ "${output}" == *"guest <vmid> [destroy|--force]"* ]]
+	[[ "${output}" == *"guest <vmid> start|stop|restart"* ]]
 }
 
 @test "blue-zone:: unknown command fails" {
@@ -39,10 +40,10 @@ setup() {
 @test "load_repo:: resolves from entrypoint outside a Git working tree" {
 	run bash -c '
 		cd "$1" || exit 1
-		unset REPO_ROOT GIT_ROOT
+		unset REPO_ROOT
 		source "$2"
 		load_repo || exit 1
-		printf "%s\n%s\n" "${REPO_ROOT}" "${GIT_ROOT}"
+		printf "%s\n" "${REPO_ROOT}"
 	' _ "${BATS_TEST_TMPDIR}" "${ENTRY}"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"${REPO_ROOT}"* ]]

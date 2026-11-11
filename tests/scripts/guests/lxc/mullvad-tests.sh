@@ -83,7 +83,9 @@ EOF
 	mullvad_provision_env
 
 	local joined="${GUEST_PROVISION_ENV[*]}"
-	[[ "${joined}" == *"TS_AUTHKEY=tskey-test"* ]]
+	local secrets="${GUEST_PROVISION_SECRETS[*]}"
+	[[ "${secrets}" == *"TS_AUTHKEY=tskey-test"* ]]
+	[[ "${joined}" != *"TS_AUTHKEY="* ]]
 	[[ "${joined}" == *"MULLVAD_WG_CONFIG_BASE64="* ]]
 	printf '%s' "${MULLVAD_WG_CONFIG_BASE64}" | base64 -d | grep -Fq '[Interface]'
 }
@@ -108,7 +110,7 @@ EOF
 @test "mullvad_attach_devices:: delegates Tailscale TUN" {
 	mullvad_attach_devices
 	grep -Fq -- '/dev/net/tun' "${FAKE_ROOT}/pct.log"
-	! grep -Fq -- '--features nesting=1' "${FAKE_ROOT}/pct.log"
+	run ! grep -Fq -- '--features nesting=1' "${FAKE_ROOT}/pct.log"
 }
 
 @test "install_mullvad_guest:: overwrites config and starts WireGuard" {

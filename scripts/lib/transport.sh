@@ -15,15 +15,14 @@
 # - 0 when a path is resolved
 # - 1 when HOME is missing or the path is invalid
 blue_zone_ssh_keys_home() {
-	local keys_dir
-	local home
+	local keys_dir="${SSH_KEYS_DIR:-}"
 
-	if [[ -n "${SSH_KEYS_DIR:-}" ]]; then
-		keys_dir="${SSH_KEYS_DIR}"
-	else
+	if [[ -z "${keys_dir}" ]]; then
+		local home
 		home="$(blue_zone_home)" || return 1
 		keys_dir="${home}/ssh"
 	fi
+
 	validate_absolute_path "SSH key directory" "${keys_dir}" || return 1
 	printf '%s' "${keys_dir}"
 
@@ -33,9 +32,166 @@ blue_zone_ssh_keys_home() {
 # Path to the shared lab private key used for all guests.
 ssh_key_path() {
 	local keys_dir
-
 	keys_dir="$(blue_zone_ssh_keys_home)" || return 1
 	printf '%s/blue-zone_ed25519' "${keys_dir}"
+
+	return 0
+}
+
+# Path to the derived OpenSSH config that every blue-zone SSH call reads with -F.
+#
+# Outputs:
+# - absolute path on stdout
+#
+# Returns:
+# - 0 when a path is printed
+# - 1 when the blue-zone home is invalid
+ssh_config_path() {
+	local home
+	home="$(blue_zone_home)" || return 1
+	printf '%s/ssh/config' "${home}"
+
+	return 0
+}
+
+# Path to the known_hosts file that pins host keys for every blue-zone SSH call.
+#
+# Outputs:
+# - absolute path on stdout
+#
+# Returns:
+# - 0 when a path is printed
+# - 1 when the blue-zone home is invalid
+ssh_known_hosts_path() {
+	local home
+	home="$(blue_zone_home)" || return 1
+	printf '%s/ssh/known_hosts' "${home}"
+
+	return 0
+}
+
+# Print one Host block per guest config that sets a static IPv4 address.
+#
+# Inputs:
+# - $1: absolute path to the shared lab private key
+#
+# Outputs:
+# - Host blocks on stdout, each with HostName, User root, and IdentityFile
+#
+# Returns:
+# - 0 when every guest config parses and validates
+# - 1 when a guest config is unreadable or invalid
+guest_ssh_host_blocks() {
+	local key_path="$1"
+	local home
+	home="$(blue_zone_home)" || return 1
+	local guest_config
+	for guest_config in "${home}"/guests/*/config.json; do
+		[[ -f "${guest_config}" ]] || continue
+		local alias
+		alias="$(jq -er '.name | select(type == "string")' "${guest_config}")" || return 1
+		local cidr
+		cidr="$(jq -er '(.ip // "") | select(type == "string")' "${guest_config}")" || return 1
+		[[ -n "${cidr}" ]] || continue
+		# jq split on an empty ip yields null, which jq -e rejects, so strip the prefix in bash.
+		local ipv4="${cidr%%/*}"
+		validate_ssh_alias "${alias}" || return 1
+		validate_ipv4 "${ipv4}" || return 1
+		printf 'Host %s\n  HostName %s\n  User root\n  IdentityFile "%s"\n\n' "${alias}" "${ipv4}" "${key_path}"
+	done
+
+	return 0
+}
+
+# Write the derived OpenSSH config that every blue-zone SSH call reads with -F.
+#
+# The config pins host keys in the bundle, then includes the operator
+# ~/.ssh/config so operators keep their PVE host alias there. Guests with a
+# static address get a Host block in the bundle only.
+#
+# Side Effects:
+# - Creates the bundle ssh directory with mode 0700 when missing
+# - Replaces the bundle config through a temp file and rename
+#
+# Returns:
+# - 0 when the config is written
+# - 1 when a guest config is invalid or the write fails
+write_ssh_config() {
+	local config_path
+	config_path="$(ssh_config_path)" || return 1
+	local known_hosts
+	known_hosts="$(ssh_known_hosts_path)" || return 1
+	local key_path
+	key_path="$(ssh_key_path)" || return 1
+	local blocks
+	blocks="$(guest_ssh_host_blocks "${key_path}")" || return 1
+	local dir="${config_path%/*}"
+
+	mkdir -p "${dir}" || return 1
+	chmod 0700 "${dir}" || return 1
+	if [[ -z "${HOME:-}" ]]; then
+		echo "write_ssh_config:: HOME is required for Include" >&2
+		return 1
+	fi
+	local operator_config="${HOME}/.ssh/config"
+	local temp
+	temp="$(mktemp "${dir}/config.XXXXXX")" || return 1
+	printf 'UserKnownHostsFile "%s"\nInclude "%s"\n\n%s\n' \
+		"${known_hosts}" "${operator_config}" "${blocks}" >"${temp}" || {
+		rm -f "${temp}"
+		return 1
+	}
+
+	mv -f "${temp}" "${config_path}" || {
+		rm -f "${temp}"
+		return 1
+	}
+
+	return 0
+}
+
+# Set SSH_ARGS, the option list that guest and PVE SSH calls share.
+#
+# Side Effects:
+# - Sets global SSH_ARGS to BatchMode, ConnectTimeout, accept-new, and -F
+# - Writes the derived SSH config through write_ssh_config
+#
+# Returns:
+# - 0 when SSH_ARGS is set
+# - 1 when the derived config cannot be written
+build_ssh_args() {
+	local config_path
+	config_path="$(ssh_config_path)" || return 1
+	write_ssh_config || return 1
+	SSH_ARGS=(
+		-o BatchMode=yes
+		-o ConnectTimeout=10
+		-o StrictHostKeyChecking=accept-new
+		-F "${config_path}"
+	)
+
+	return 0
+}
+
+# Set GUEST_SSH_ARGS for guest calls: the shared SSH_ARGS plus the lab key.
+#
+# Side Effects:
+# - Sets global GUEST_SSH_ARGS
+# - Writes the derived SSH config through build_ssh_args
+#
+# Returns:
+# - 0 when GUEST_SSH_ARGS is set
+# - 1 when the shared key is missing or the config cannot be written
+build_guest_ssh_args() {
+	local key_path
+	key_path="$(ssh_key_path)" || return 1
+	if [[ ! -f "${key_path}" ]]; then
+		echo "build_guest_ssh_args:: shared SSH key missing at ${key_path}" >&2
+		return 1
+	fi
+
+	build_ssh_args || return 1
+	GUEST_SSH_ARGS=("${SSH_ARGS[@]}" -i "${key_path}")
 
 	return 0
 }
@@ -53,17 +209,14 @@ ssh_key_path() {
 # - 1 when ssh -G fails
 ssh_config_hostname() {
 	local alias="$1"
-	local ssh_args=()
 
-	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
-		ssh_args+=(-F "${BLUE_ZONE_SSH_CONFIG}")
-	fi
-
+	build_ssh_args || return 1
 	local line
-	line="$(ssh "${ssh_args[@]}" -G "${alias}" | grep '^hostname ' | head -n1)" || {
+	line="$(ssh "${SSH_ARGS[@]}" -G "${alias}" | grep '^hostname ' | head -n1)" || {
 		echo "ssh_config_hostname:: failed to resolve '${alias}' via ssh -G" >&2
 		return 1
 	}
+
 	printf '%s\n' "${line#hostname }"
 
 	return 0
@@ -79,9 +232,9 @@ ssh_config_hostname() {
 # - 1 when the alias is invalid or lacks a configured HostName
 require_ssh_config_host() {
 	local alias="$1"
-	local hostname
 
 	validate_ssh_alias "${alias}" || return 1
+	local hostname
 	hostname="$(ssh_config_hostname "${alias}")" || return 1
 	if [[ "${hostname}" == "${alias}" ]]; then
 		echo "require_ssh_config_host:: '${alias}' needs an OpenSSH Host block with HostName set" >&2
@@ -91,157 +244,40 @@ require_ssh_config_host() {
 	return 0
 }
 
-# Resolve the OpenSSH config file blue-zone reads and updates.
+# Base64-encode a file as one unwrapped line for a remote command payload.
+#
+# Inputs:
+# - $1: local file path
 #
 # Outputs:
-# - absolute or configured path on stdout
+# - base64 text on stdout with no line breaks
 #
 # Returns:
-# - 0 when a path is printed
-active_ssh_config_path() {
-	printf '%s\n' "${BLUE_ZONE_SSH_CONFIG:-${HOME}/.ssh/config}"
-
-	return 0
-}
-
-# Create the SSH config file and its parent directory when missing.
-#
-# Inputs:
-# - $1: path to an OpenSSH config file
-#
-# Returns:
-# - 0 when the file exists and is mode 0600
-# - 1 when mkdir or create fails
-ensure_ssh_config_file() {
-	local config_path="$1"
-	local dir="${config_path%/*}"
-
-	if [[ -n "${dir}" && "${dir}" != "${config_path}" && ! -d "${dir}" ]]; then
-		mkdir -p "${dir}" || return 1
-		chmod 0700 "${dir}" || return 1
-	fi
-	if [[ ! -f "${config_path}" ]]; then
-		if ! : >"${config_path}"; then
-			echo "ensure_ssh_config_file:: failed to create ${config_path}" >&2
-			return 1
-		fi
-	fi
-	chmod 0600 "${config_path}" || return 1
-
-	return 0
-}
-
-# Ensure a marked OpenSSH Host block exists for a guest alias.
-#
-# Inputs:
-# - $1: OpenSSH Host alias
-# - $2: IPv4 address for HostName
-#
-# Side Effects:
-# - May create the shared lab key via ensure_ssh_key
-# - Creates or updates a marked Host block in the active SSH config file
-# - Sets IdentityFile to the shared lab key for every guest alias
-#
-# Returns:
-# - 0 when the block is present with the desired values
-# - 1 on validation or write failure
-ensure_guest_ssh_host() {
-	local alias="$1"
-	local ipv4="$2"
-
-	validate_ssh_alias "${alias}" || return 1
-	validate_ipv4 "${ipv4}" || return 1
-	ensure_ssh_key || return 1
-
-	local key_path
-	key_path="$(ssh_key_path)" || return 1
-	local config_path
-	config_path="$(active_ssh_config_path)" || return 1
-	ensure_ssh_config_file "${config_path}" || return 1
-
-	local begin_marker="# BEGIN blue-zone guest ${alias}"
-	local end_marker="# END blue-zone guest ${alias}"
-	local desired
-	desired="$(
-		cat <<EOF
-${begin_marker}
-Host ${alias}
-  HostName ${ipv4}
-  User root
-  IdentityFile ${key_path}
-${end_marker}
-EOF
-	)"
-	local current
-	current="$(
-		awk -v begin="${begin_marker}" -v end="${end_marker}" '
-			$0 == begin { capturing = 1 }
-			capturing { print }
-			$0 == end { capturing = 0 }
-		' "${config_path}"
-	)"
-	if [[ "${current}" == "${desired}" ]]; then
-		return 0
-	fi
-
-	local temp
-	temp="$(mktemp "${TMPDIR:-/tmp}/blue-zone-ssh-config.XXXXXX")" || return 1
-	if ! chmod 0600 "${temp}"; then
-		rm -f "${temp}"
-		return 1
-	fi
-
-	# Keep unrelated Host blocks, drop any prior managed block for this alias,
-	# then append the desired block once.
-	if ! awk -v begin="${begin_marker}" -v end="${end_marker}" \
-		-v block="${desired}" '
-		$0 == begin { skipping = 1; next }
-		$0 == end { skipping = 0; next }
-		!skipping { print }
-		END { print block }
-	' "${config_path}" >"${temp}"; then
-		rm -f "${temp}"
-		echo "ensure_guest_ssh_host:: failed to rewrite ${config_path}" >&2
-		return 1
-	fi
-
-	if ! mv "${temp}" "${config_path}"; then
-		rm -f "${temp}"
-		echo "ensure_guest_ssh_host:: failed to write ${config_path}" >&2
-		return 1
-	fi
-	chmod 0600 "${config_path}" || return 1
-
-	return 0
-}
-
+# - 0 when the file is encoded
+# - 1 when the file cannot be read
 base64_encode_file() {
 	local file="$1"
+	local encoded
+	encoded="$(base64 <"${file}")" || return 1
+	printf '%s' "${encoded}" | tr -d '\n'
 
-	if base64 --help 2>&1 | grep -q -- '-w'; then
-		base64 -w0 <"${file}"
-	else
-		base64 <"${file}" | tr -d '\n'
-	fi
-
-	return $?
+	return 0
 }
 
-# Create the shared lab ed25519 key when missing.
+# Create the shared lab ed25519 key when missing and derive a missing .pub from it.
 #
 # Side Effects:
 # - May run ssh-keygen under blue_zone_ssh_keys_home
+# - Writes the public key with ssh-keygen -y when the .pub file is missing
 # - Sets private key mode to 0600
 #
 # Returns:
 # - 0 when key and .pub exist
-# - 1 when generation or permissions fail
+# - 1 when generation, derivation, or permissions fail
 ensure_ssh_key() {
 	local key_path
-	local pub_path
-
 	key_path="$(ssh_key_path)" || return 1
-	pub_path="${key_path}.pub"
+	local pub_path="${key_path}.pub"
 	if [[ ! -f "${key_path}" ]]; then
 		mkdir -p "${key_path%/*}" || return 1
 		chmod 0700 "${key_path%/*}" || return 1
@@ -250,10 +286,15 @@ ensure_ssh_key() {
 			return 1
 		fi
 	fi
+
 	if [[ ! -f "${pub_path}" ]]; then
-		echo "ensure_ssh_key:: missing public key ${pub_path}" >&2
-		return 1
+		if ! ssh-keygen -y -f "${key_path}" >"${pub_path}"; then
+			rm -f "${pub_path}"
+			echo "ensure_ssh_key:: failed to derive ${pub_path}" >&2
+			return 1
+		fi
 	fi
+
 	chmod 0600 "${key_path}" || return 1
 
 	return 0
@@ -264,21 +305,35 @@ ensure_ssh_key() {
 # Outputs:
 # - single-line base64 on stdout
 #
+# Side Effects:
+# - May create the shared lab key through ensure_ssh_key
+#
 # Returns:
 # - 0 when encoding succeeds
 # - 1 when ensure_ssh_key or encoding fails
 guest_ssh_pubkey_base64() {
-	local key_path
-	local pub_path
-
 	ensure_ssh_key || return 1
+	local key_path
 	key_path="$(ssh_key_path)" || return 1
-	pub_path="${key_path}.pub"
-	base64_encode_file "${pub_path}"
+	base64_encode_file "${key_path}.pub"
 
 	return $?
 }
 
+# Concatenates files into a new temp file and prints its path.
+#
+# Inputs:
+# - $@: files to bundle, in order
+#
+# Outputs:
+# - Temp file path on stdout
+#
+# Side Effects:
+# - Creates a temp file that the caller must remove
+#
+# Returns:
+# - 0 when the bundle is written
+# - 1 when mktemp or cat fails
 bundle_files_to_temp() {
 	local temp
 	temp="$(mktemp "${TMPDIR:-/tmp}/blue-zone-bundle.XXXXXX")" || return 1
@@ -291,9 +346,19 @@ bundle_files_to_temp() {
 	return 0
 }
 
+# Prints a command line with each argument quoted for the remote shell.
+#
+# Inputs:
+# - $@: command and arguments
+#
+# Outputs:
+# - Quoted command line on stdout
+#
+# Returns:
+# - 0 always
 remote_shell_cmd() {
 	local out=""
-	local escaped
+	local escaped=""
 	local arg
 	for arg in "$@"; do
 		printf -v escaped '%q' "${arg}"
@@ -304,57 +369,35 @@ remote_shell_cmd() {
 	return 0
 }
 
-# Build GUEST_SSH_ARGS for BatchMode auth with the shared lab key.
-#
-# Reads environment:
-# - BLUE_ZONE_SSH_CONFIG
-#
-# Returns:
-# - 0 when args are ready
-# - 1 when the shared key is missing
-build_guest_ssh_args() {
-	local key_path
-
-	key_path="$(ssh_key_path)" || return 1
-	if [[ ! -f "${key_path}" ]]; then
-		echo "build_guest_ssh_args:: shared SSH key missing at ${key_path}" >&2
-		return 1
-	fi
-	GUEST_SSH_ARGS=(
-		-o BatchMode=yes
-		-o ConnectTimeout=5
-		-i "${key_path}"
-	)
-	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
-		GUEST_SSH_ARGS+=(-F "${BLUE_ZONE_SSH_CONFIG}")
-	else
-		GUEST_SSH_ARGS+=(-o StrictHostKeyChecking=accept-new)
-	fi
-
-	return 0
-}
-
-# Remove a host from the local known_hosts file when present.
+# Remove a host from the bundle known_hosts file when present.
 #
 # Inputs:
 # - $1: OpenSSH Host alias or HostName
+#
+# Side Effects:
+# - Rewrites the bundle known_hosts file when the host is pinned
 #
 # Returns:
 # - 0 when the entry is absent or removed
 # - 1 when ssh-keygen fails unexpectedly
 reset_known_host() {
 	local host="$1"
+	local known_hosts
+	known_hosts="$(ssh_known_hosts_path)" || return 1
 	local status=0
 
-	ssh-keygen -F "${host}" >/dev/null 2>&1 || status=$?
+	[[ -f "${known_hosts}" ]] || return 0
+	ssh-keygen -F "${host}" -f "${known_hosts}" >/dev/null 2>&1 || status=$?
 	if [[ "${status}" -eq 1 ]]; then
 		return 0
 	fi
+
 	if [[ "${status}" -ne 0 ]]; then
 		echo "reset_known_host:: failed to query known_hosts for ${host}" >&2
 		return 1
 	fi
-	if ! ssh-keygen -R "${host}" >/dev/null 2>&1; then
+
+	if ! ssh-keygen -R "${host}" -f "${known_hosts}" >/dev/null 2>&1; then
 		echo "reset_known_host:: failed to remove stale key for ${host}" >&2
 		return 1
 	fi
@@ -372,9 +415,9 @@ reset_known_host() {
 # - 1 when HostName resolution or known_hosts update fails
 reset_guest_known_hosts() {
 	local alias="$1"
-	local hostname
 
 	reset_known_host "${alias}" || return 1
+	local hostname
 	hostname="$(ssh_config_hostname "${alias}")" || return 1
 	if [[ "${hostname}" != "${alias}" ]]; then
 		reset_known_host "${hostname}" || return 1
@@ -383,18 +426,20 @@ reset_guest_known_hosts() {
 	return 0
 }
 
+# Run a pre-escaped command on PVE_HOST with the shared SSH options.
+#
+# The command travels on stdin to bash -s, so ssh never sees a
+# client-expanded argument.
+#
+# Inputs:
+# - $1: remote command already escaped for bash
+#
+# Returns:
+# - status of the remote bash -s
 pve_ssh() {
 	local remote_cmd="$1"
-	local ssh_args=(-o BatchMode=yes -o ConnectTimeout=10)
-
-	if [[ -n "${BLUE_ZONE_SSH_CONFIG:-}" ]]; then
-		ssh_args+=(-F "${BLUE_ZONE_SSH_CONFIG}")
-	fi
-
-	# Caller supplies a pre-escaped remote command; pipe so ssh does not see a client-expanded arg.
-	printf '%s
-' "${remote_cmd}" | ssh "${ssh_args[@]}" "${PVE_HOST}" bash -s
-
+	build_ssh_args || return 1
+	printf '%s\n' "${remote_cmd}" | ssh "${SSH_ARGS[@]}" "${PVE_HOST}" bash -s
 	return $?
 }
 
@@ -441,6 +486,15 @@ _remote_ssh_impl() {
 	return $?
 }
 
+# Runs a command over SSH without a TTY.
+#
+# Inputs:
+# - $1: SSH user name
+# - $2: SSH host alias
+# - $3 and later: remote command and arguments
+#
+# Returns:
+# - Status of the SSH command
 remote_ssh() {
 	_remote_ssh_impl "" "none" "$@"
 
@@ -462,6 +516,13 @@ remote_ssh_tty() {
 	return $?
 }
 
+# Runs a command on the guest as GUEST_USER over SSH without a TTY.
+#
+# Inputs:
+# - $@: remote command and arguments
+#
+# Returns:
+# - Status of the SSH command
 guest_ssh() {
 	remote_ssh "${GUEST_USER}" "${GUEST_NAME}" "$@"
 
@@ -476,12 +537,29 @@ guest_ssh_stdin() {
 	return $?
 }
 
+# Runs a command on the guest as GUEST_USER over SSH with a TTY.
+#
+# Inputs:
+# - $@: remote command and arguments
+#
+# Returns:
+# - Status of the SSH command
 guest_ssh_tty() {
 	remote_ssh_tty "${GUEST_USER}" "${GUEST_NAME}" "$@"
 
 	return $?
 }
 
+# Runs rsync to a guest host through the guest SSH options.
+#
+# Inputs:
+# - $1: SSH user name
+# - $@: rsync arguments
+#
+# Returns:
+# - 0 when rsync succeeds
+# - 1 when the SSH arguments cannot be built
+# - Nonzero when rsync fails
 remote_rsync() {
 	local username="$1"
 	shift

@@ -7,6 +7,14 @@
 # Populated by the CLI before run_backup. Default empty for library consumers.
 SELECTED_PATHS=()
 
+# Prints the backup provider named in the backup config, defaulting to paths.
+#
+# Outputs:
+# - Provider name on stdout
+#
+# Returns:
+# - 0 when the provider is printed
+# - 1 when the config is missing or the provider is not a string
 backup_provider() {
 	local target
 	target="$(backup_config_path)" || return 1
@@ -34,7 +42,6 @@ backup_provider() {
 backup_ensure_provider() {
 	local provider="$1"
 	local hook="backup_provider_${provider}"
-	local module
 
 	if [[ "${provider}" == "paths" ]]; then
 		return 0
@@ -42,7 +49,7 @@ backup_ensure_provider() {
 	if declare -F "${hook}" >/dev/null 2>&1; then
 		return 0
 	fi
-	module="${REPO_ROOT}/scripts/guests/${provider}/backup.sh"
+	local module="${REPO_ROOT}/scripts/guests/${provider}/backup.sh"
 	if [[ -f "${module}" ]]; then
 		# shellcheck disable=SC1090
 		source "${module}" || return 1
@@ -55,6 +62,14 @@ backup_ensure_provider() {
 	return 0
 }
 
+# Prints each validated backup path from the backup config, one per line.
+#
+# Outputs:
+# - Backup paths on stdout
+#
+# Returns:
+# - 0 when the config is readable and every path is valid
+# - 1 when the config is missing, malformed, or holds an invalid path
 list_config_paths() {
 	local target
 	target="$(backup_config_path)" || return 1
@@ -79,6 +94,11 @@ list_config_paths() {
 	return 0
 }
 
+# Checks that every selected backup path is valid and exists locally.
+#
+# Returns:
+# - 0 when every selected path is valid and present
+# - 1 otherwise
 validate_selected_paths() {
 	local path
 	for path in "${SELECTED_PATHS[@]}"; do
@@ -92,6 +112,15 @@ validate_selected_paths() {
 	return 0
 }
 
+# Checks that a destination path stays inside the staging root.
+#
+# Inputs:
+# - $1: staging root
+# - $2: destination path
+#
+# Returns:
+# - 0 when the destination is inside the staging root
+# - 1 when it escapes the staging root
 require_contained_destination() {
 	local root="$1"
 	local destination="$2"
@@ -107,6 +136,19 @@ require_contained_destination() {
 	esac
 }
 
+# Pulls one remote path from a guest into the staging tree.
+#
+# Inputs:
+# - $1: guest host
+# - $2: remote path
+# - $3: staging root
+#
+# Side Effects:
+# - Creates the staged destination directory and copies files into it over rsync
+#
+# Returns:
+# - 0 when the copy succeeds
+# - 1 when a check or the copy fails
 pull_remote_path() {
 	local host="$1"
 	local remote_path="$2"
@@ -123,6 +165,18 @@ pull_remote_path() {
 	return $?
 }
 
+# Copies one local path into the staging tree.
+#
+# Inputs:
+# - $1: local path
+# - $2: staging root
+#
+# Side Effects:
+# - Creates the staged destination directory and copies the path into it with rsync
+#
+# Returns:
+# - 0 when the copy succeeds
+# - 1 when a check or the copy fails
 copy_selected_path() {
 	local path="$1"
 	local staging_root="$2"
@@ -138,6 +192,21 @@ copy_selected_path() {
 	return $?
 }
 
+# Writes the JSON manifest that lists the sources of one backup run.
+#
+# Inputs:
+# - $1: manifest file path
+# - $2: epoch time
+# - $3: provider name
+# - $4: count of remote paths
+# - Remaining arguments: the remote paths followed by the local paths
+#
+# Side Effects:
+# - Writes the manifest file
+#
+# Returns:
+# - 0 when the manifest is written
+# - 1 when jq fails
 write_backup_manifest() {
 	local manifest="$1"
 	local epoch="$2"
@@ -173,6 +242,16 @@ write_backup_manifest() {
 	return $?
 }
 
+# Removes a backup staging directory when it exists.
+#
+# Inputs:
+# - $1: staging directory
+#
+# Side Effects:
+# - Deletes the directory and its contents
+#
+# Returns:
+# - 0 always
 cleanup_backup_stage() {
 	local directory="$1"
 
@@ -206,6 +285,14 @@ backup_run_provider() {
 	return $?
 }
 
+# Runs a backup of the configured and selected paths, or prints the plan for a dry run.
+#
+# Side Effects:
+# - Writes a backup under BACKUPS_DIR outside dry runs
+#
+# Returns:
+# - 0 when the backup or the dry run completes
+# - 1 when a step fails
 run_backup() {
 	local config_paths=()
 	local provider

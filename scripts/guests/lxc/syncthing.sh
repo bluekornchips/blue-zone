@@ -23,12 +23,27 @@ syncthing_resource_defaults() {
 	return 0
 }
 
+# Sets the guest mount target for the Syncthing state directory.
+#
+# Side Effects:
+# - Sets MOUNT_TARGET
+#
+# Returns:
+# - 0 always
 syncthing_set_mount_target() {
 	MOUNT_TARGET="/var/lib/syncthing"
 
 	return 0
 }
 
+# Sets the owner and mode of the Syncthing state path for the unprivileged CT.
+#
+# Side Effects:
+# - Changes the owner and mode of LXC_STATE_PATH
+#
+# Returns:
+# - 0 when both changes succeed
+# - 1 otherwise
 syncthing_prepare_state() {
 	chown --no-dereference 100000:100000 "${LXC_STATE_PATH}" || return 1
 	chmod 0750 "${LXC_STATE_PATH}" || return 1
@@ -36,24 +51,26 @@ syncthing_prepare_state() {
 	return 0
 }
 
-# Append syncthing-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
+# Append the syncthing GUI password to GUEST_PROVISION_SECRETS on the workstation.
 #
 # Reads environment:
 # - SYNCTHING_GUI_PASSWORD
 #
 # Side Effects:
-# - Appends to GUEST_PROVISION_ENV
+# - Appends to GUEST_PROVISION_SECRETS
 #
 # Returns:
 # - 0 always
 syncthing_provision_env() {
-	GUEST_PROVISION_ENV+=(
-		"SYNCTHING_GUI_PASSWORD=${SYNCTHING_GUI_PASSWORD:-}"
-	)
-
+	GUEST_PROVISION_SECRETS+=("SYNCTHING_GUI_PASSWORD=${SYNCTHING_GUI_PASSWORD:-}")
 	return 0
 }
 
+# Checks that the Syncthing GUI password is set and is not the placeholder.
+#
+# Returns:
+# - 0 when the password is set
+# - 1 otherwise
 syncthing_preflight() {
 	if [[ -z "${SYNCTHING_GUI_PASSWORD}" || "${SYNCTHING_GUI_PASSWORD}" == "CHANGEME" ]]; then
 		echo "syncthing_preflight:: SYNCTHING_GUI_PASSWORD is required for the syncthing profile" >&2
@@ -63,6 +80,10 @@ syncthing_preflight() {
 	return 0
 }
 
+# Attaches no devices, since Syncthing needs no device mappings.
+#
+# Returns:
+# - 0 always
 syncthing_attach_devices() {
 	return 0
 }
@@ -93,6 +114,9 @@ validate_syncthing_install_inputs() {
 # Reads environment:
 # - APT_KEYRINGS_DIR, APT_SOURCES_DIR
 #
+# Side Effects:
+# - Writes the apt keyring, sources list, and preferences file, then installs syncthing
+#
 # Returns:
 # - 0 on success
 # - 1 on failure
@@ -112,9 +136,21 @@ install_syncthing_apt_guest() {
 	curl -fsSL -o "${key_temp}" https://syncthing.net/release-key.gpg || return 1
 	chmod 0644 "${key_temp}" || return 1
 	mv "${key_temp}" "${keyrings_dir}/syncthing-archive-keyring.gpg" || return 1
-	cat >"${sources_dir}/syncthing.list" <<SRC
+	local list_temp
+	list_temp="$(mktemp "${sources_dir}/syncthing.list.XXXXXX")" || return 1
+	if ! cat >"${list_temp}" <<SRC
 deb [signed-by=${keyrings_dir}/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2
 SRC
+	then
+		rm -f "${list_temp}"
+		return 1
+	fi
+
+	mv -f "${list_temp}" "${sources_dir}/syncthing.list" || {
+		rm -f "${list_temp}"
+		return 1
+	}
+
 	mkdir -p "${preferences_dir}" || return 1
 	printf 'Package: *\nPin: origin apt.syncthing.net\nPin-Priority: 990\n' \
 		>"${preferences_dir}/syncthing.pref" || return 1
@@ -130,6 +166,9 @@ SRC
 # - $1: Syncthing home directory
 # - $2: systemd unit directory
 #
+# Side Effects:
+# - Writes syncthing.service under the systemd unit directory through a temp file and rename
+#
 # Returns:
 # - 0 on success
 # - 1 on failure
@@ -138,7 +177,9 @@ write_syncthing_systemd_unit() {
 	local systemd_dir="$2"
 
 	mkdir -p "${systemd_dir}" || return 1
-	cat >"${systemd_dir}/syncthing.service" <<EOF
+	local unit_temp
+	unit_temp="$(mktemp "${systemd_dir}/syncthing.service.XXXXXX")" || return 1
+	if ! cat >"${unit_temp}" <<EOF
 [Unit]
 Description=Syncthing
 Documentation=https://docs.syncthing.net/
@@ -157,6 +198,15 @@ Environment=STNORESTART=1
 [Install]
 WantedBy=multi-user.target
 EOF
+	then
+		rm -f "${unit_temp}"
+		return 1
+	fi
+
+	mv -f "${unit_temp}" "${systemd_dir}/syncthing.service" || {
+		rm -f "${unit_temp}"
+		return 1
+	}
 
 	return 0
 }
@@ -229,25 +279,6 @@ configure_syncthing_gui_guest() {
 	return 0
 }
 
-# Print the local device ID for the Syncthing home.
-#
-# Inputs:
-# - $1: Syncthing home directory
-#
-# Outputs:
-# - Device ID on stdout
-#
-# Returns:
-# - 0 on success
-# - 1 on failure
-syncthing_device_id() {
-	local home_dir="$1"
-
-	syncthing device-id --home="${home_dir}" || return 1
-
-	return 0
-}
-
 # Install Syncthing, configure remote GUI auth, and start the service.
 install_syncthing_guest() {
 	# Defaults live here too: bootstrap runs this via declare -f inside the CT.
@@ -273,6 +304,11 @@ install_syncthing_guest() {
 	return 0
 }
 
+# Checks that syncthing.service is enabled and active and that the GUI health endpoint answers in the CT.
+#
+# Returns:
+# - 0 when every check passes
+# - 1 otherwise
 verify_syncthing() {
 	local gui_port="${DEFAULT_SYNCTHING_GUI_PORT}"
 
@@ -294,6 +330,11 @@ verify_syncthing() {
 	return 0
 }
 
+# Checks that an existing Syncthing CT passes verify_syncthing.
+#
+# Returns:
+# - 0 when the CT is healthy
+# - 1 when the CT needs a rebuild
 syncthing_health() {
 	if ! verify_syncthing; then
 		echo "syncthing_health:: existing CT is unhealthy; rebuild it with --force" >&2
@@ -304,10 +345,17 @@ syncthing_health() {
 }
 
 # Install Syncthing and enable the password-protected remote GUI.
+#
+# Side Effects:
+# - Runs the install through pct exec, which passes the GUI password on argv
+# - Records the install step under LXC_STATE_PATH/.bootstrap
+#
+# Returns:
+# - 0 when Syncthing is installed and reports a device ID
+# - 1 on failure
 syncthing_bootstrap() {
-	local device_id
-
-	pct exec "${VMID}" -- env \
+	# pct exec and syncthing generate put the password on argv, visible in process lists.
+	bootstrap_step syncthing_install pct exec "${VMID}" -- env \
 		SYNCTHING_GUI_PASSWORD="${SYNCTHING_GUI_PASSWORD}" \
 		SYNCTHING_GUI_ADDRESS="${DEFAULT_SYNCTHING_GUI_ADDRESS}" \
 		SYNCTHING_GUI_USER="${DEFAULT_SYNCTHING_GUI_USER}" \
@@ -324,7 +372,7 @@ syncthing_bootstrap() {
 			configure_syncthing_gui_guest \
 			install_syncthing_guest); install_syncthing_guest" ||
 		return 1
-	verify_syncthing || return 1
+	local device_id
 	device_id="$(pct exec "${VMID}" -- syncthing device-id --home=/var/lib/syncthing)" ||
 		return 1
 	echo "syncthing_bootstrap:: device ID ${device_id}"

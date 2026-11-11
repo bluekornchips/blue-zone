@@ -16,7 +16,7 @@ source "${BASH_SOURCE%/*}/../guests/opnsense.sh"
 # Resolve the workstation blue-zone home directory.
 #
 # Layout:
-#   <home>/ssh/                      optional operator keys
+#   <home>/ssh/                      lab key, derived config, known_hosts
 #   <home>/backups/<epoch>/          completed backup runs
 #   <home>/proxmox/                  node harden, Tailscale, notifications
 #   <home>/guests/<vmid>/config.json
@@ -27,7 +27,6 @@ source "${BASH_SOURCE%/*}/../guests/opnsense.sh"
 # Override with BLUE_ZONE_HOME.
 blue_zone_home() {
 	local home
-
 	if [[ -n "${BLUE_ZONE_HOME:-}" ]]; then
 		home="${BLUE_ZONE_HOME}"
 	elif [[ -n "${HOME:-}" ]]; then
@@ -46,19 +45,29 @@ blue_zone_home() {
 # Directory for one guest under the workstation tree.
 guest_dir() {
 	local vmid="$1"
-	local home
 
 	validate_vmid "${vmid}" || return 1
+	local home
 	home="$(blue_zone_home)" || return 1
 	printf '%s/guests/%s' "${home}" "${vmid}"
 
 	return 0
 }
 
+# Prints the config.json path for one guest.
+#
+# Inputs:
+# - $1: VMID
+#
+# Outputs:
+# - Config path on stdout
+#
+# Returns:
+# - 0 when the path is printed
+# - 1 when the guest directory cannot be resolved
 guest_config_path() {
 	local vmid="$1"
 	local dir
-
 	dir="$(guest_dir "${vmid}")" || return 1
 	printf '%s/config.json' "${dir}"
 
@@ -76,7 +85,6 @@ guest_config_path() {
 guest_lan_ip() {
 	local vmid="$1"
 	local config
-
 	config="$(guest_config_path "${vmid}")" || return 1
 	if [[ ! -f "${config}" ]]; then
 		echo "guest_lan_ip:: missing ${config}" >&2
@@ -87,64 +95,96 @@ guest_lan_ip() {
 	return $?
 }
 
+# Prints the backup-paths.json path for the current guest.
+#
+# Outputs:
+# - Backup config path on stdout
+#
+# Returns:
+# - 0 when the path is printed
+# - 1 when GUEST_VMID is missing or the guest directory cannot be resolved
 backup_config_path() {
-	local dir
-	local vmid
-
-	vmid="${GUEST_VMID:-}"
+	local vmid="${GUEST_VMID:-}"
 	if [[ -z "${vmid}" ]]; then
 		echo "backup_config_path:: GUEST_VMID is required" >&2
 		return 1
 	fi
+
+	local dir
 	dir="$(guest_dir "${vmid}")" || return 1
 	printf '%s/backup-paths.json' "${dir}"
 
 	return 0
 }
 
+# Prints the Proxmox state directory under the Blue Zone home.
+#
+# Outputs:
+# - Proxmox state directory on stdout
+#
+# Returns:
+# - 0 when the path is printed
+# - 1 when the Blue Zone home cannot be resolved
 proxmox_dir() {
 	local home
-
 	home="$(blue_zone_home)" || return 1
 	printf '%s/proxmox' "${home}"
 
 	return 0
 }
 
+# Prints the default backups directory under the Blue Zone home.
+#
+# Outputs:
+# - Backups directory on stdout
+#
+# Returns:
+# - 0 when the path is printed
+# - 1 when the Blue Zone home cannot be resolved
 default_backups_dir() {
 	local home
-
 	home="$(blue_zone_home)" || return 1
 	printf '%s/backups' "${home}"
 
 	return 0
 }
 
-# Load optional KEY=VAL secrets from a file into the current shell.
+# Load KEY=VAL secrets from a file and export them without executing the file.
+#
+# Blank lines and lines starting with # are skipped. Every other line must be
+# KEY=VAL with a shell name for KEY. Values are literal, so command
+# substitution and backticks stay as text.
 #
 # Inputs:
 # - $1: absolute path to secrets.env
 #
 # Side Effects:
-# - Exports variables defined in the file
+# - Exports each KEY assigned in the file
 #
 # Returns:
-# - 0 when the file is missing or loads cleanly
-# - 1 when the file exists but cannot be sourced
+# - 0 when the file is missing or every line parses
+# - 1 when the file is not mode 0600 or a line is malformed
 load_secrets_env() {
 	local path="$1"
 
-	if [[ ! -f "${path}" ]]; then
-		return 0
-	fi
-	set -a
-	# shellcheck disable=SC1090
-	source "${path}" || {
-		set +a
-		echo "load_secrets_env:: failed to load ${path}" >&2
+	[[ -f "${path}" ]] || return 0
+	if [[ -z "$(find "${path}" -maxdepth 0 -perm 600)" ]]; then
+		echo "load_secrets_env:: ${path} must be mode 0600" >&2
 		return 1
-	}
-	set +a
+	fi
+
+	local line
+	while IFS= read -r line || [[ -n "${line}" ]]; do
+		[[ -z "${line}" || "${line}" == \#* ]] && continue
+		if [[ ! "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+			echo "load_secrets_env:: malformed line in ${path}" >&2
+			return 1
+		fi
+
+		local key="${BASH_REMATCH[1]}"
+		local value="${BASH_REMATCH[2]}"
+		export "${key}=${value}"
+	done <"${path}"
 
 	return 0
 }
@@ -179,29 +219,23 @@ guest_config_type_call() {
 	return $?
 }
 
-# Load one guest configuration from guests/<vmid>/config.json.
+# Parse the fields every guest type shares and set the GUEST_CONFIG_* defaults
+# that the type parser may override.
 #
 # Inputs:
-# - $1: VMID
+# - $1: guest config path
+# - $2: VMID
 #
 # Side Effects:
-# - Exports GUEST_* / MEMORY_MB / CORES and type-specific globals
-# - Loads secrets.env and optional profile secrets.env
+# - Sets GUEST_TYPE and GUEST_CONFIG_* globals
+# - Checks the SSH config host entries for the Proxmox node and guest name
 #
 # Returns:
-# - 0 when config is valid
-# - 1 on missing or invalid config
-load_guest_config() {
-	local vmid="$1"
-	local config
-	config="$(guest_config_path "${vmid}")" || return 1
-
-	validate_vmid "${vmid}" || return 1
-	if [[ ! -f "${config}" ]]; then
-		echo "load_guest_config:: missing ${config}" >&2
-		echo "load_guest_config:: copy examples/guests/<profile>/config.json to that path and fill it in" >&2
-		return 1
-	fi
+# - 0 when the shared fields are valid
+# - 1 on missing or invalid fields
+guest_config_read_common() {
+	local config="$1"
+	local vmid="$2"
 
 	local guest_type
 	guest_type="$(jq -er '.type | select(type == "string")' "${config}")" || return 1
@@ -233,14 +267,12 @@ load_guest_config() {
 		validate_ipv4 "${gateway}" || return 1
 	fi
 
-	ensure_ssh_key || return 1
 	require_ssh_config_host "${pve_host}" || return 1
-	if [[ -n "${static_ip}" ]]; then
-		ensure_guest_ssh_host "${name}" "${static_ip%%/*}" || return 1
-	fi
-	require_ssh_config_host "${name}" || return 1
 
 	GUEST_TYPE="${guest_type}"
+	GUEST_CONFIG_PVE_HOST="${pve_host}"
+	GUEST_CONFIG_NAME="${name}"
+	GUEST_CONFIG_STORAGE="${storage}"
 	GUEST_CONFIG_VMID="${vmid}"
 	GUEST_CONFIG_STATIC_IP="${static_ip}"
 	GUEST_CONFIG_GATEWAY="${gateway}"
@@ -258,24 +290,23 @@ load_guest_config() {
 	GUEST_CONFIG_SERVICES=""
 	GUEST_CONFIG_LAN_CIDR=""
 	GUEST_CONFIG_FRIGATE_VMID=""
-	guest_config_type_call "${config}" || return 1
 
-	local memory_mb
-	memory_mb="$(jq -er --argjson d "${GUEST_CONFIG_MEMORY_DEFAULT}" \
-		'(.memory_mb // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
-	local cores
-	cores="$(jq -er --argjson d "${GUEST_CONFIG_CORES_DEFAULT}" \
-		'(.cores // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
-	validate_positive_int "memory_mb" "${memory_mb}" 512 1048576 || return 1
-	validate_positive_int "cores" "${cores}" 1 512 || return 1
+	return 0
+}
 
-	if [[ "${guest_type}" == "lxc" && -n "${GUEST_CONFIG_LXC_PROFILE}" ]]; then
-		load_secrets_env "$(guest_dir "${vmid}")/${GUEST_CONFIG_LXC_PROFILE}/secrets.env" || return 1
-	fi
-
-	PVE_HOST="${pve_host}"
-	GUEST_NAME="${name}"
-	case "${guest_type}" in
+# Publish the validated GUEST_CONFIG_* values as the public guest globals.
+# Runs after profile secrets load so profile secrets cannot override these values.
+#
+# Side Effects:
+# - Sets and exports PVE_HOST, GUEST_*, DATA_DISK, STATIC_IP, GATEWAY, and
+#   LXC_* / SERVICES / LAN_CIDR / FRIGATE_VMID for lxc guests
+#
+# Returns:
+# - 0 always
+guest_config_export() {
+	PVE_HOST="${GUEST_CONFIG_PVE_HOST}"
+	GUEST_NAME="${GUEST_CONFIG_NAME}"
+	case "${GUEST_TYPE}" in
 	debian | lxc)
 		GUEST_USER="${DEFAULT_GUEST_USER}"
 		;;
@@ -283,21 +314,20 @@ load_guest_config() {
 		GUEST_USER=""
 		;;
 	esac
-	GUEST_VMID="${vmid}"
-	GUEST_STORAGE="${storage}"
+
+	GUEST_VMID="${GUEST_CONFIG_VMID}"
+	GUEST_STORAGE="${GUEST_CONFIG_STORAGE}"
 	GUEST_TEMPLATE="${GUEST_CONFIG_TEMPLATE}"
-	MEMORY_MB="${memory_mb}"
-	CORES="${cores}"
 	DATA_DISK="${GUEST_CONFIG_DATA_DISK}"
-	STATIC_IP="${static_ip}"
-	GATEWAY="${gateway}"
+	STATIC_IP="${GUEST_CONFIG_STATIC_IP}"
+	GATEWAY="${GUEST_CONFIG_GATEWAY}"
 	GUEST_STARTUP="${GUEST_CONFIG_STARTUP}"
 	GUEST_NICS_JSON="${GUEST_CONFIG_NICS_JSON}"
 	export GUEST_TYPE PVE_HOST GUEST_NAME GUEST_USER GUEST_VMID GUEST_STORAGE
 	export GUEST_TEMPLATE MEMORY_MB CORES DATA_DISK STATIC_IP GATEWAY
 	export GUEST_STARTUP GUEST_NICS_JSON
 
-	if [[ "${guest_type}" == "lxc" ]]; then
+	if [[ "${GUEST_TYPE}" == "lxc" ]]; then
 		LXC_PROFILE="${GUEST_CONFIG_LXC_PROFILE}"
 		LXC_BRIDGE="${GUEST_CONFIG_LXC_BRIDGE}"
 		LXC_OSTEMPLATE="${GUEST_CONFIG_LXC_OSTEMPLATE}"
@@ -313,17 +343,56 @@ load_guest_config() {
 	return 0
 }
 
-require_guest_and_load() {
-	local prefix="$1"
-	local vmid="${2:-}"
-
+# Load one guest configuration from guests/<vmid>/config.json.
+#
+# Inputs:
+# - $1: VMID
+#
+# Side Effects:
+# - Exports GUEST_* / MEMORY_MB / CORES and type-specific globals
+# - Loads secrets.env and optional profile secrets.env
+#
+# Returns:
+# - 0 when config is valid
+# - 1 on missing or invalid config
+load_guest_config() {
+	local vmid="${1:-}"
 	if [[ -z "${vmid}" ]]; then
-		echo "${prefix}:: requires a VMID" >&2
+		echo "load_guest_config:: requires a VMID" >&2
 		return 1
 	fi
-	load_guest_config "${vmid}"
 
-	return $?
+	local config
+	config="$(guest_config_path "${vmid}")" || return 1
+
+	validate_vmid "${vmid}" || return 1
+	if [[ ! -f "${config}" ]]; then
+		echo "load_guest_config:: missing ${config}" >&2
+		echo "load_guest_config:: copy examples/guests/<profile>/config.json to that path and fill it in" >&2
+		return 1
+	fi
+
+	guest_config_read_common "${config}" "${vmid}" || return 1
+	guest_config_type_call "${config}" || return 1
+
+	local memory_mb
+	memory_mb="$(jq -er --argjson d "${GUEST_CONFIG_MEMORY_DEFAULT}" \
+		'(.memory_mb // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
+	local cores
+	cores="$(jq -er --argjson d "${GUEST_CONFIG_CORES_DEFAULT}" \
+		'(.cores // $d) | select(type == "number" and floor == .)' "${config}")" || return 1
+	validate_positive_int "memory_mb" "${memory_mb}" 512 1048576 || return 1
+	validate_positive_int "cores" "${cores}" 1 512 || return 1
+
+	if [[ "${GUEST_TYPE}" == "lxc" && -n "${GUEST_CONFIG_LXC_PROFILE}" ]]; then
+		load_secrets_env "$(guest_dir "${vmid}")/${GUEST_CONFIG_LXC_PROFILE}/secrets.env" || return 1
+	fi
+
+	MEMORY_MB="${memory_mb}"
+	CORES="${cores}"
+	guest_config_export
+
+	return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

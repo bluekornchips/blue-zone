@@ -20,6 +20,11 @@ TEMPLATE_EXISTS="${TEMPLATE_EXISTS-}"
 TEMPLATE_CONFIG="${TEMPLATE_CONFIG-}"
 VM_CONFIG_RESULT="${VM_CONFIG_RESULT-}"
 
+# Checks the OPNsense provisioning inputs before any change is made.
+#
+# Returns:
+# - 0 when every input is valid
+# - 1 otherwise
 validate_inputs() {
 	validate_common_guest_inputs || return 1
 	if [[ ! "${TEMPLATE_ID}" =~ ^[1-9][0-9]*$ ]]; then
@@ -44,6 +49,11 @@ validate_inputs() {
 	return 0
 }
 
+# Checks that the commands needed for OPNsense provisioning are installed.
+#
+# Returns:
+# - 0 when every command is present
+# - 1 when a command is missing
 require_preflight_commands() {
 	local command
 	for command in jq qm; do
@@ -56,6 +66,11 @@ require_preflight_commands() {
 	return 0
 }
 
+# Checks that the OPNsense golden template exists, is managed, and enables the guest agent.
+#
+# Returns:
+# - 0 when the template passes every check
+# - 1 otherwise
 preflight_template() {
 	if [[ "${TEMPLATE_EXISTS}" != "true" ]]; then
 		echo "preflight_template:: OPNsense golden template ${TEMPLATE_ID} is required" >&2
@@ -71,6 +86,15 @@ preflight_template() {
 	return 0
 }
 
+# Checks that a current NIC setting matches the desired NIC setting.
+#
+# Inputs:
+# - $1: desired NIC setting
+# - $2: current NIC setting
+#
+# Returns:
+# - 0 when the NIC settings match
+# - 1 otherwise
 opnsense_nic_matches() {
 	local desired="$1"
 	local current="$2"
@@ -102,6 +126,11 @@ opnsense_nic_matches() {
 	return $?
 }
 
+# Checks that the existing VM config matches the desired settings.
+#
+# Returns:
+# - 0 when every desired setting matches
+# - 1 when a setting differs or cannot be read
 guest_config_matches() {
 	[[ "$(config_value "${GUEST_CONFIG}" memory)" == "${MEMORY_MB}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" cores)" == "${CORES}" ]] || return 1
@@ -114,15 +143,15 @@ guest_config_matches() {
 	local nic_count
 	nic_count="$(jq -er 'length' <<<"${GUEST_NICS_JSON}")" || return 1
 	local index=0
-	local desired
-	local current
 	while [[ "${index}" -lt "${nic_count}" ]]; do
+		local desired
 		desired="$(format_opnsense_nic "${GUEST_NICS_JSON}" "${index}")" || return 1
+		local current
 		current="$(config_value "${GUEST_CONFIG}" "net${index}")" || return 1
 		opnsense_nic_matches "${desired}" "${current}" || return 1
 		index=$((index + 1))
 	done
-	local key
+	local key=""
 	local _value
 	while IFS=: read -r key _value; do
 		if [[ "${key}" =~ ^net([0-9]+)$ &&
@@ -134,6 +163,11 @@ guest_config_matches() {
 	return 0
 }
 
+# Checks that an existing VM is managed before provisioning.
+#
+# Returns:
+# - 0 when the VM is absent or managed
+# - 1 otherwise
 preflight_guest() {
 	if [[ "${GUEST_EXISTS}" != "true" ]]; then
 		return 0
@@ -147,6 +181,11 @@ preflight_guest() {
 	return 0
 }
 
+# Runs every OPNsense preflight check in order.
+#
+# Returns:
+# - 0 when every check passes
+# - 1 when a check fails
 preflight_all() {
 	preflight_load_guest qm "${VMID}" || return 1
 	preflight_load_template "${TEMPLATE_ID}" || return 1

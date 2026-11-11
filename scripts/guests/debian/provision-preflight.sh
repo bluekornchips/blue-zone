@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Read-only preflight for Debian guest provision.
+# Preflight for Debian guest provision. Reads guest and template state; may
+# remove a stale vendor snippet for an absent VMID.
 #
 
 # Globals such as VMID and GUEST_CONFIG come from the bundled provision entry.
@@ -30,6 +31,11 @@ SNIPPET_NAME="${SNIPPET_NAME-}"
 SNIPPET_STORAGE="${SNIPPET_STORAGE-}"
 VM_CONFIG_RESULT="${VM_CONFIG_RESULT-}"
 
+# Checks the Debian provisioning inputs before any change is made.
+#
+# Returns:
+# - 0 when every input is valid
+# - 1 otherwise
 validate_inputs() {
 	validate_common_guest_inputs || return 1
 	if [[ ! "${TEMPLATE_ID}" =~ ^[1-9][0-9]*$ ]]; then
@@ -62,6 +68,11 @@ validate_inputs() {
 	return 0
 }
 
+# Checks that the commands needed for provisioning are installed. Adds findmnt when DATA_DISK is set.
+#
+# Returns:
+# - 0 when every command is present
+# - 1 when a command is missing
 require_preflight_commands() {
 	local required=(blkid diff grep jq mktemp qm readlink)
 	if [[ -n "${DATA_DISK}" ]]; then
@@ -79,6 +90,14 @@ require_preflight_commands() {
 	return 0
 }
 
+# Checks that the optional data disk is an unmounted block device with a filesystem UUID.
+#
+# Side Effects:
+# - Sets DATA_DISK_RESOLVED to the resolved device path
+#
+# Returns:
+# - 0 when no data disk is set or the device is valid
+# - 1 otherwise
 preflight_data_disk() {
 	if [[ -z "${DATA_DISK}" ]]; then
 		return 0
@@ -105,6 +124,11 @@ preflight_data_disk() {
 	return 0
 }
 
+# Checks that an existing template is managed by blue-zone.
+#
+# Returns:
+# - 0 when the template is absent or managed
+# - 1 otherwise
 preflight_template() {
 	if [[ "${TEMPLATE_EXISTS}" != "true" ]]; then
 		return 0
@@ -114,6 +138,13 @@ preflight_template() {
 	return 0
 }
 
+# Prints the ipconfig0 value for the guest network.
+#
+# Outputs:
+# - Static address with gateway when STATIC_IP is set, otherwise ip=dhcp
+#
+# Returns:
+# - 0 always
 desired_ipconfig() {
 	if [[ -n "${STATIC_IP}" ]]; then
 		printf 'ip=%s,gw=%s' "${STATIC_IP}" "${GATEWAY}"
@@ -124,6 +155,13 @@ desired_ipconfig() {
 	return 0
 }
 
+# Prints the cloud-init vendor snippet for the guest, with the decoded public key.
+#
+# Outputs:
+# - Vendor snippet on stdout
+#
+# Returns:
+# - 0 always
 render_vendor_snippet() {
 	local pubkey
 	pubkey="$(printf '%s' "${PUBKEY_BASE64}" | base64 -d)"
@@ -165,6 +203,11 @@ EOF
 	return 0
 }
 
+# Checks that the existing guest config matches the desired settings.
+#
+# Returns:
+# - 0 when every desired setting matches
+# - 1 when a setting differs or cannot be read
 guest_config_matches() {
 	local desired_ip
 	desired_ip="$(desired_ipconfig)" || return 1
@@ -199,6 +242,14 @@ guest_config_matches() {
 	return 0
 }
 
+# Checks the guest state before provisioning and removes a stale snippet for an absent guest.
+#
+# Side Effects:
+# - Removes the vendor snippet when the guest is absent and the snippet exists
+#
+# Returns:
+# - 0 when the guest state is acceptable
+# - 1 on configuration drift or failure
 preflight_guest() {
 	if [[ "${GUEST_EXISTS}" != "true" ]]; then
 		if [[ -e "${SNIPPETS_DIR}/${SNIPPET_NAME}" ]]; then
@@ -216,11 +267,16 @@ preflight_guest() {
 	return 0
 }
 
+# Checks that the image tools exist and the baked image state is consistent when no template exists.
+#
+# Returns:
+# - 0 when the template exists or the image state is consistent
+# - 1 otherwise
 preflight_images() {
 	if [[ "${TEMPLATE_EXISTS}" == "true" ]]; then
 		return 0
 	fi
-	local required=(cp mv virt-customize wget)
+	local required=(cp mv sha512sum virt-customize wget)
 	local command
 	for command in "${required[@]}"; do
 		if ! command -v "${command}" >/dev/null 2>&1; then
@@ -237,7 +293,7 @@ preflight_images() {
 	return 0
 }
 
-# Query guest and template, then run every read-only gate before mutation.
+# Query guest and template, then run every gate before any guest or template change.
 preflight_all() {
 	require_preflight_commands || return 1
 	preflight_data_disk || return 1

@@ -3,6 +3,8 @@
 # Shared Bats test helpers.
 #
 
+bats_require_minimum_version 1.5.0
+
 # Resolve REPO_ROOT and ENTRY for bats suites. Optionally set SCRIPT.
 #
 # Arguments:
@@ -83,9 +85,10 @@ _setup_local_config() {
 }
 EOF
 
-	BLUE_ZONE_SSH_CONFIG="${BATS_TEST_TMPDIR}/ssh-config"
-	export BLUE_ZONE_SSH_CONFIG
-	cat >"${BLUE_ZONE_SSH_CONFIG}" <<'EOF'
+	HOME="${BATS_TEST_TMPDIR}/home"
+	export HOME
+	mkdir -p "${HOME}/.ssh"
+	cat >"${HOME}/.ssh/config" <<'EOF'
 Host test-pve
   HostName 203.0.113.10
   User root
@@ -125,7 +128,6 @@ _run_entry() {
 		REPO_ROOT="${REPO_ROOT}" \
 		BLUE_ZONE_HOME="${BLUE_ZONE_HOME}" \
 		SSH_KEYS_DIR="${SSH_KEYS_DIR}" \
-		BLUE_ZONE_SSH_CONFIG="${BLUE_ZONE_SSH_CONFIG}" \
 		BACKUPS_DIR="${BACKUPS_DIR:-}" \
 		"${ENTRY}" "$@"
 
@@ -135,11 +137,10 @@ _run_entry() {
 _assert_all_service_compose_flags() {
 	local output_text="$1"
 	local service
-
-	while IFS= read -r service; do
+	for service in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
 		[[ "${output_text}" == *"--project-directory /opt/blue-zone/data/${service}"* ]] || return 1
 		[[ "${output_text}" == *"-f /opt/blue-zone/data/${service}/docker-compose.yaml"* ]] || return 1
-	done < <(list_install_services)
+	done
 
 	return 0
 }

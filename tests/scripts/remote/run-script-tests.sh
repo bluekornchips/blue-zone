@@ -19,7 +19,7 @@ setup() {
 	local payload
 	# Payload text must keep $1 for the guest script.
 	payload="$(
-		cat <<'PAYLOAD' | base64 -w0
+		cat <<'PAYLOAD' | base64 | tr -d '\n'
 #!/usr/bin/env bash
 printf "ok-arg=%s\n" "$1"
 PAYLOAD
@@ -37,7 +37,7 @@ PAYLOAD
 
 @test "run-script.sh:: removes the decoded temp file after failure" {
 	local payload
-	payload="$(printf '#!/usr/bin/env bash\nexit 42\n' | base64 -w0)"
+	payload="$(printf '#!/usr/bin/env bash\nexit 42\n' | base64 | tr -d '\n')"
 	local before
 	before="$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'blue-zone-remote.*' 2>/dev/null | LC_ALL=C sort)"
 

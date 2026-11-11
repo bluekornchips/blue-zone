@@ -9,6 +9,17 @@ APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
 APT_OPTS=(-o "DPkg::Lock::Timeout=180")
 
+# Checks that a named variable is set and not empty.
+#
+# Inputs:
+# - $1: variable name
+#
+# Side Effects:
+# - Writes a missing variable message to stderr
+#
+# Returns:
+# - 0 when the variable is set
+# - 1 otherwise
 require_var() {
 	local name="$1"
 
@@ -42,6 +53,18 @@ load_secrets() {
 	return 0
 }
 
+# Install Tailscale from its apt repository and enable tailscaled unless it is already active.
+#
+# Reads environment:
+# - APT_KEYRINGS_DIR, APT_SOURCES_DIR, OS_RELEASE_FILE
+#
+# Side Effects:
+# - Writes the apt keyring and tailscale.list
+# - Installs the tailscale package and enables tailscaled
+#
+# Returns:
+# - 0 on success or when Tailscale is already active
+# - 1 on failure
 install_tailscale() {
 	if command -v tailscale >/dev/null 2>&1 && systemctl is-active --quiet tailscaled; then
 		echo "proxmox-tailscale:: Tailscale already installed"
@@ -68,9 +91,20 @@ install_tailscale() {
 	mv "${key_temp}" "${APT_KEYRINGS_DIR}/tailscale-archive-keyring.gpg" || return 1
 	trap - EXIT
 
-	cat >"${APT_SOURCES_DIR}/tailscale.list" <<SRC
+	local list_temp
+	list_temp="$(mktemp "${APT_SOURCES_DIR}/tailscale.list.XXXXXX")" || return 1
+	if ! cat >"${list_temp}" <<SRC
 deb [signed-by=${APT_KEYRINGS_DIR}/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian ${VERSION_CODENAME} main
 SRC
+	then
+		rm -f "${list_temp}"
+		return 1
+	fi
+
+	mv -f "${list_temp}" "${APT_SOURCES_DIR}/tailscale.list" || {
+		rm -f "${list_temp}"
+		return 1
+	}
 
 	apt-get "${APT_OPTS[@]}" update || return 1
 	apt-get "${APT_OPTS[@]}" install -y tailscale || return 1
@@ -79,8 +113,27 @@ SRC
 	return 0
 }
 
+# Bring Tailscale up with the auth key from a mktemp file, so the key never reaches argv.
+#
+# Reads environment:
+# - TS_AUTHKEY, TS_EXTRA_ARGS
+#
+# Side Effects:
+# - Writes the key to a temp file and removes it before returning
+# - Runs tailscale up
+#
+# Returns:
+# - 0 when tailscale up succeeds
+# - 1 when the key file cannot be written or tailscale up fails
 bring_up_tailscale() {
-	local up_args=(--auth-key="${TS_AUTHKEY}" --accept-routes=false)
+	local authkey_file
+	authkey_file="$(mktemp)" || return 1
+	printf '%s\n' "${TS_AUTHKEY}" >"${authkey_file}" || {
+		rm -f "${authkey_file}"
+		return 1
+	}
+
+	local up_args=(--auth-key="file:${authkey_file}" --accept-routes=false)
 
 	if [[ -n "${TS_EXTRA_ARGS:-}" ]]; then
 		# Intentional split of operator-supplied args.
@@ -90,9 +143,11 @@ bring_up_tailscale() {
 	fi
 
 	echo "proxmox-tailscale:: tailscale up"
-	tailscale up "${up_args[@]}" || return 1
+	local status=0
+	tailscale up "${up_args[@]}" || status=$?
+	rm -f "${authkey_file}"
 
-	return 0
+	return "${status}"
 }
 
 main() {

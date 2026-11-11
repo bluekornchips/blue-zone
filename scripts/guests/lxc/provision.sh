@@ -4,9 +4,10 @@
 # Bundle defaults modules, the selected profile module,
 # provision-preflight.sh, and provision-guest.sh ahead.
 #
-# Idempotency: when a managed CT already exists and matches desired config,
-# this entry starts it only and skips profile bootstrap. Bootstrap runs on
-# create. Use guest --force to rebuild the disposable root and re-bootstrap.
+# Idempotency: a managed CT that matches desired config is started and reused.
+# Profile bootstrap runs on every run and skips the steps already recorded under
+# LXC_STATE_PATH/.bootstrap, so a run that stopped midway resumes. Use guest
+# --force to rebuild the disposable root and re-bootstrap.
 #
 
 VMID="${1:-}"
@@ -30,6 +31,16 @@ VM_CONFIG_RESULT=""
 MOUNT_TARGET=""
 CREATED_CT="false"
 
+# Records that this run created a container so the EXIT trap can remove it.
+#
+# Inputs:
+# - $1: journal kind
+#
+# Side Effects:
+# - Sets CREATED_CT to true for the ct kind
+#
+# Returns:
+# - 0 always
 journal_record() {
 	local kind="$1"
 
@@ -43,6 +54,13 @@ journal_record() {
 	return 0
 }
 
+# Removes the container created by this run when the script exits with an error.
+#
+# Side Effects:
+# - Stops and destroys the created container when CREATED_CT is true
+#
+# Returns:
+# - 0 always
 cleanup_on_exit() {
 	local status=$?
 
@@ -57,18 +75,55 @@ cleanup_on_exit() {
 	return 0
 }
 
+# Export the KEY=VAL lines staged in SECRETS_FILE, then delete the file.
+#
+# Reads environment:
+# - SECRETS_FILE, optional
+#
+# Side Effects:
+# - Exports every KEY=VAL line in SECRETS_FILE with its value taken literally
+# - Deletes SECRETS_FILE once it is read
+#
+# Returns:
+# - 0 when no file is set or every line parses
+# - 1 when SECRETS_FILE is missing or a line is not KEY=VAL
+load_provision_secrets() {
+	[[ -n "${SECRETS_FILE:-}" ]] || return 0
+	if [[ ! -f "${SECRETS_FILE}" ]]; then
+		echo "provision.sh:: SECRETS_FILE is missing" >&2
+		return 1
+	fi
+
+	local status=0
+	local line
+	while IFS= read -r line || [[ -n "${line}" ]]; do
+		if [[ ! "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+			echo "provision.sh:: malformed line in SECRETS_FILE" >&2
+			status=1
+			break
+		fi
+
+		export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+	done <"${SECRETS_FILE}"
+
+	rm -f "${SECRETS_FILE}"
+
+	return "${status}"
+}
+
 main() {
+	load_provision_secrets || return 1
 	validate_inputs || return 1
 	require_commands || return 1
 	preflight_all || return 1
 	ensure_state_dir || return 1
 	ensure_guest || return 1
+	printf 'CREATED_GUEST=%s\n' "${CREATED_CT}"
+	# Keep the CT from here on so a failed bootstrap resumes on the next run.
+	CREATED_CT="false"
 	wait_agent || return 1
-	if [[ "${GUEST_EXISTS}" != "true" ]]; then
-		bootstrap_profile || return 1
-	else
-		lxc_profile_call health || return 1
-	fi
+	bootstrap_profile || return 1
+	lxc_profile_call health || return 1
 	printf 'GUEST_IP=%s\n' "${STATIC_IP%%/*}"
 
 	return 0

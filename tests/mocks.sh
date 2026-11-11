@@ -81,7 +81,8 @@ write_mock_ssh_keys() {
 }
 
 # File-backed qm stub. Needs CONF_DIR.
-# Knobs: QM_QUERY_ERROR_ID QM_FAIL_TAGS QM_FAIL_START QM_STATE QM_GUEST_EMPTY
+# Knobs: QM_QUERY_ERROR_ID QM_FAIL_TAGS QM_FAIL_START QM_FAIL_CLONE QM_STATE QM_GUEST_EMPTY
+# QM_FAIL_CLONE=early fails clone before the config exists; partial fails after it is written.
 _install_qm() {
 	_write_fake_bin qm <<'EOF'
 cmd="${1:-}"
@@ -94,7 +95,13 @@ config)
 	cat "${cfg}"
 	;;
 create) printf 'name: blue-zone-debian-12-cloud\n' >"${cfg}" ;;
-clone) printf 'name: test-guest\n' >"${CONF_DIR}/${3}.config" ;;
+clone)
+	[[ "${QM_FAIL_CLONE:-}" == "early" ]] && exit 1
+	printf 'name: test-guest\n' >"${CONF_DIR}/${3}.config"
+	if [[ "${QM_FAIL_CLONE:-}" == "partial" ]]; then
+		exit 1
+	fi
+	;;
 set)
 	touch "${cfg}"
 	case "${3:-}" in

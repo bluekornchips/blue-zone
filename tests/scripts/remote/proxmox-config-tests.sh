@@ -56,27 +56,27 @@ setup() {
 	[[ "${status}" -eq 1 ]]
 }
 
-@test "read_vm_config:: sets VM_CONFIG_RESULT when the guest exists" {
+@test "read_proxmox_config:: sets VM_CONFIG_RESULT when the qm guest exists" {
 	printf 'name: test-guest\ntags: blue-zone\n' >"${CONF_DIR}/100.config"
 
 	local status=0
-	read_vm_config 100 || status=$?
+	read_proxmox_config qm 100 || status=$?
 	[[ "${status}" -eq 0 ]]
 	[[ "${VM_CONFIG_RESULT}" == *"name: test-guest"* ]]
 }
 
-@test "read_vm_config:: returns 1 when the guest is absent" {
+@test "read_proxmox_config:: returns 1 when the qm guest is absent" {
 	local status=0
-	read_vm_config 100 || status=$?
+	read_proxmox_config qm 100 || status=$?
 	[[ "${status}" -eq 1 ]]
 	[[ -z "${VM_CONFIG_RESULT}" ]]
 }
 
-@test "read_vm_config:: returns 2 and fails closed on query errors" {
+@test "read_proxmox_config:: returns 2 and fails closed on qm query errors" {
 	QM_QUERY_ERROR_ID=100
 	export QM_QUERY_ERROR_ID
 
-	run read_vm_config 100
+	run read_proxmox_config qm 100
 	[[ "${status}" -eq 2 ]]
 	[[ "${output}" == *"failed to query VMID 100"* ]]
 }

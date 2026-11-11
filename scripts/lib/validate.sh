@@ -6,6 +6,14 @@
 VMID_MIN=100
 VMID_MAX=999999999
 
+# Checks that a value is a base-10 integer without leading zeros.
+#
+# Inputs:
+# - $1: value to check
+#
+# Returns:
+# - 0 when the value is a decimal integer
+# - 1 otherwise
 is_decimal_integer() {
 	local value="$1"
 
@@ -14,6 +22,14 @@ is_decimal_integer() {
 	return $?
 }
 
+# Checks that a VMID is a positive integer within VMID_MIN and VMID_MAX.
+#
+# Inputs:
+# - $1: VMID to check
+#
+# Returns:
+# - 0 when the VMID is valid
+# - 1 when the VMID is malformed or out of range
 validate_vmid() {
 	local vmid="$1"
 
@@ -34,6 +50,14 @@ validate_vmid() {
 	return 0
 }
 
+# Checks that an SSH host alias starts with a letter or digit and uses letters, digits, dots, underscores, or dashes.
+#
+# Inputs:
+# - $1: alias to check
+#
+# Returns:
+# - 0 when the alias is valid
+# - 1 otherwise
 validate_ssh_alias() {
 	local alias="$1"
 
@@ -45,6 +69,14 @@ validate_ssh_alias() {
 	return 0
 }
 
+# Checks that a provisioner type starts with a lowercase letter and uses lowercase letters, digits, underscores, or dashes.
+#
+# Inputs:
+# - $1: type to check
+#
+# Returns:
+# - 0 when the type is valid
+# - 1 otherwise
 validate_provisioner_type() {
 	local type="$1"
 
@@ -56,6 +88,14 @@ validate_provisioner_type() {
 	return 0
 }
 
+# Checks that a storage name starts with a letter and uses at most 64 safe characters.
+#
+# Inputs:
+# - $1: storage name to check
+#
+# Returns:
+# - 0 when the name is valid
+# - 1 otherwise
 validate_storage_name() {
 	local storage="$1"
 
@@ -67,6 +107,14 @@ validate_storage_name() {
 	return 0
 }
 
+# Checks that a value is a dotted IPv4 address with four octets from 0 to 255.
+#
+# Inputs:
+# - $1: address to check
+#
+# Returns:
+# - 0 when the address is valid
+# - 1 otherwise
 validate_ipv4() {
 	local ip="$1"
 
@@ -75,13 +123,10 @@ validate_ipv4() {
 		return 1
 	fi
 
-	local first
-	local second
-	local third
-	local fourth
-	IFS=. read -r first second third fourth <<<"${ip}"
+	local octets=()
+	IFS=. read -r -a octets <<<"${ip}"
 	local octet
-	for octet in "${first}" "${second}" "${third}" "${fourth}"; do
+	for octet in "${octets[@]}"; do
 		if ! is_decimal_integer "${octet}"; then
 			echo "validate_ipv4:: invalid address '${ip}'" >&2
 			return 1
@@ -96,12 +141,20 @@ validate_ipv4() {
 	return 0
 }
 
+# Checks that a value is an IPv4 address followed by a prefix from 0 to 32.
+#
+# Inputs:
+# - $1: CIDR value to check
+#
+# Returns:
+# - 0 when the value is valid
+# - 1 otherwise
 validate_cidr() {
 	local cidr="$1"
 	local ip="${cidr%%/*}"
 	local prefix="${cidr##*/}"
 
-	if [[ "${ip}" == "${cidr}" || -z "${prefix}" || "${ip}" == *"/"* ]]; then
+	if [[ "${ip}" == "${cidr}" || -z "${prefix}" || "${cidr}" == */*/* ]]; then
 		echo "validate_cidr:: expected CIDR, got '${cidr}'" >&2
 		return 1
 	fi
@@ -123,6 +176,17 @@ validate_cidr() {
 	return 0
 }
 
+# Checks that a labeled value is a base-10 integer from min to max.
+#
+# Inputs:
+# - $1: label used in error messages
+# - $2: value to check
+# - $3: minimum allowed value
+# - $4: maximum allowed value
+#
+# Returns:
+# - 0 when the value is valid
+# - 1 otherwise
 validate_positive_int() {
 	local label="$1"
 	local value="$2"
@@ -146,6 +210,15 @@ validate_positive_int() {
 	return 0
 }
 
+# Checks that a labeled path is absolute, has no control characters, and has no parent segments.
+#
+# Inputs:
+# - $1: label used in error messages
+# - $2: path to check
+#
+# Returns:
+# - 0 when the path is valid
+# - 1 otherwise
 validate_absolute_path() {
 	local label="$1"
 	local path="$2"
@@ -166,6 +239,14 @@ validate_absolute_path() {
 	return 0
 }
 
+# Checks that an optional data disk is empty or an absolute device path under /dev without commas.
+#
+# Inputs:
+# - $1: data disk path to check
+#
+# Returns:
+# - 0 when the path is empty or valid
+# - 1 otherwise
 validate_data_disk_path() {
 	local path="$1"
 
@@ -185,6 +266,15 @@ validate_data_disk_path() {
 	return 0
 }
 
+# Checks that a labeled backup path is absolute and uses only safe path characters.
+#
+# Inputs:
+# - $1: label used in error messages
+# - $2: path to check
+#
+# Returns:
+# - 0 when the path is valid
+# - 1 otherwise
 validate_backup_path() {
 	local label="$1"
 	local path="$2"
@@ -198,10 +288,18 @@ validate_backup_path() {
 	return 0
 }
 
+# Checks that a bridge name starts with a letter and is at most 15 characters long.
+#
+# Inputs:
+# - $1: bridge name to check
+#
+# Returns:
+# - 0 when the name is valid
+# - 1 otherwise
 validate_bridge_name() {
 	local bridge="$1"
 
-	if [[ ! "${bridge}" =~ ^[A-Za-z][A-Za-z0-9._-]{0,15}$ ]]; then
+	if [[ ! "${bridge}" =~ ^[A-Za-z][A-Za-z0-9._-]{0,14}$ ]]; then
 		echo "validate_bridge_name:: invalid bridge '${bridge}'" >&2
 		return 1
 	fi
@@ -262,6 +360,14 @@ validate_lxc_state_path() {
 	return 0
 }
 
+# Checks that an ostemplate uses safe characters and has no parent path segments.
+#
+# Inputs:
+# - $1: ostemplate to check
+#
+# Returns:
+# - 0 when the ostemplate is valid
+# - 1 otherwise
 validate_ostemplate() {
 	local template="$1"
 
@@ -277,6 +383,14 @@ validate_ostemplate() {
 	return 0
 }
 
+# Checks that an optional startup value uses the order, up, and down fields.
+#
+# Inputs:
+# - $1: startup value to check
+#
+# Returns:
+# - 0 when the value is empty or valid
+# - 1 otherwise
 validate_startup_order() {
 	local startup="$1"
 
@@ -289,20 +403,6 @@ validate_startup_order() {
 	fi
 
 	return 0
-}
-
-# Return 0 when a comma-separated list contains an exact entry.
-#
-# Inputs:
-# - $1: comma-separated list such as exit,frigate
-# - $2: entry to look for
-csv_contains() {
-	local list="$1"
-	local want="$2"
-
-	[[ ",${list}," == *",${want},"* ]]
-
-	return $?
 }
 
 # Convert a host IPv4 CIDR to its network CIDR.
@@ -323,7 +423,7 @@ ipv4_network_cidr() {
 
 	local ip="${cidr%%/*}"
 	local prefix="${cidr##*/}"
-	local o1 o2 o3 o4
+	local o1="" o2="" o3="" o4=""
 	IFS=. read -r o1 o2 o3 o4 <<<"${ip}"
 
 	# Pack the four octets into one integer, zero out the host bits below the

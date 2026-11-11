@@ -68,7 +68,9 @@ host has no checkout to source from.
 ### Debian
 
 Provisioning sends one encoded provision script to the configured Proxmox SSH
-alias. The node-side script completes read-only preflight first:
+alias. The node-side script runs its preflight gates before any guest, template,
+or image change. The one exception is removing a stale vendor snippet for an
+absent VMID. The gates are:
 
 1. Validate all input.
 2. Query guest and template configuration.
@@ -79,7 +81,7 @@ alias. The node-side script completes read-only preflight first:
 
 Only then may it download an image, create a marked template, clone a marked
 guest, write a snippet, attach an optional data disk, enable start-at-boot, and
-start the guest. New templates grow the cloud image by `DEFAULT_DISK_GB` and
+start the guest. New templates grow the template disk by `DEFAULT_DISK_GB` and
 use lean template memory and core defaults from `config/defaults.sh`.
 
 Cloud-init vendor data enables key-only root SSH with the managed public key
@@ -114,7 +116,7 @@ Durable state lives only on a host bind mount under
 
 Preflight validates profile, bridge, ostemplate, rootfs size, static network,
 state path prefix, and required host devices. LM Studio requires an active host
-NVIDIA driver and discovered `/dev/nvidia*` nodes. The API binds `0.0.0.0:1234`
+NVIDIA driver and discovered `/dev/nvidia*` nodes. The API binds the guest static IPv4 at port 1234
 so allowlisted LAN clients can reach the CT; operators must firewall that port
 because headless llmster has no server-side API auth yet. Tailscale
 requires `/dev/net/tun` and a real `TS_AUTHKEY`. Syncthing requires a real
@@ -127,15 +129,17 @@ the managed CT root and never deletes the bind path. Destroy refuses privileged
 CTs.
 
 When a managed CT already exists and matches desired config, provision starts
-it only and skips profile bootstrap. Profile bootstrap runs on create. Use
-`--force` to rebuild the disposable root and re-bootstrap.
+it and reuses it. Profile bootstrap runs on every provision and skips the steps
+recorded under `.bootstrap`, so a run that stopped midway resumes. Use `--force`
+to rebuild the disposable root and re-bootstrap.
 Create always installs one shared workstation public key into every Debian VM
 and LXC guest. That single private key lives at `~/.config/blue-zone/ssh/blue-zone_ed25519`
 and is reused across all guests; Debian install uses cloud-init and
-`qm set --sshkeys`. When guest `config.json` includes `ip`, config load also
-writes a marked OpenSSH `Host` block for `name` that points `IdentityFile` at
-that shared key. Stale guest host keys are cleared from `known_hosts` before
-the post-provision SSH wait.
+`qm set --sshkeys`. When guest `config.json` includes `ip`, blue-zone writes a
+`Host` block for `name` into the derived config, `${BLUE_ZONE_HOME}/ssh/config`,
+with `IdentityFile` set to that shared key. blue-zone rewrites that file before
+each SSH call and each guest rsync call. A run that creates a guest clears its
+alias and HostName from `known_hosts` before the post-provision SSH wait.
 
 Native packages run under systemd inside the CT. Docker nesting is not used.
 
@@ -175,6 +179,23 @@ from `proxmox/notifications.json` plus SMTP secrets through `pvesh`.
 
 Harden covers time sync, SMART, SSH key-only, sysctl, daily `/etc/pve`
 backups, KVM checks, and host guest-agent when the node is virtualized.
+
+## Node state
+
+blue-zone keeps its durable node state under `/var/lib/blue-zone`:
+
+- `/var/lib/blue-zone/guests/<vmid>/<profile>` is the bind path for each LXC
+  profile. `state_path` must sit under `/var/lib/blue-zone/guests/<vmid>/`.
+- `/var/lib/blue-zone/guests/<vmid>/<profile>/.bootstrap/<step>` records each
+  completed LXC bootstrap step. Later runs skip a recorded step. Create removes
+  `.bootstrap`, so a rebuilt CT bootstraps from scratch.
+- `/var/lib/blue-zone/pve-config-backup` holds the daily `/etc/pve` archives
+  from harden.
+
+Files outside that tree live in Proxmox default storage: the cached Debian source
+image and baked template image under `/var/lib/vz/template/iso`, cloud-init
+snippets under `/var/lib/vz/snippets`, and the OPNsense restore ISO under
+`/var/lib/vz/template/iso`.
 
 ## Install and services
 
@@ -222,8 +243,9 @@ Providers:
   `/var/lib/syncthing` is listed in the profile example backup paths.
 - `opnsense` downloads `config.xml` through the read-only backup API, validates
   OPNsense XML, encrypts with age, records checksum metadata, copies the
-  encrypted file into `guests/<vmid>/opnsense/` for rebuild, and retains 20
-  encrypted configurations by default. `include_rrd` defaults to false. The
+  encrypted file into `guests/<vmid>/opnsense/` for rebuild. `meta.json` records
+  a `retention` value, 20 by default, for operator policy; blue-zone never prunes
+  older runs. `include_rrd` defaults to false. The
   download is not stripped; backup only warns when RRD tags appear.
 
 ## Release gates
