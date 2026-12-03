@@ -19,7 +19,7 @@ setup() {
 	HOST_DEV_ROOT="${FAKE_ROOT}/hostdev"
 	STATE_ROOT="${FAKE_ROOT}/var/lib/blue-zone/guests"
 	mkdir -p "${CONF_DIR}" "${HOST_DEV_ROOT}/dev/net" "${STATE_ROOT}"
-	MOCK_PUBKEY_LINE='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
+	MOCK_PUBKEY_LINE='ssh-mldsa44-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
 	PUBKEY_BASE64="$(printf '%s' "${MOCK_PUBKEY_LINE}" | base64 | tr -d '\n')"
 	MEMORY_MB=512
 	CORES=1

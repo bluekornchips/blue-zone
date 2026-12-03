@@ -125,7 +125,7 @@ EOF
 	grep -Fxq "Include \"${HOME}/.ssh/config\"" "${config}"
 	grep -Fxq 'Host auto-guest' "${config}"
 	grep -Fxq '  HostName 203.0.113.80' "${config}"
-	grep -Fxq "  IdentityFile \"${SSH_KEYS_DIR}/blue-zone_ed25519\"" "${config}"
+	grep -Fxq "  IdentityFile \"${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519\"" "${config}"
 	[[ "$(cat "${HOME}/.ssh/config")" == "${operator_before}" ]]
 
 	run ! grep -Fq 'BEGIN blue-zone' "${HOME}/.ssh/config"
@@ -154,14 +154,14 @@ EOF
 	build_guest_ssh_args
 	local joined="${GUEST_SSH_ARGS[*]}"
 	[[ "${joined}" == *"-F ${BLUE_ZONE_HOME}/ssh/config"* ]]
-	[[ "${joined}" == *"-i ${SSH_KEYS_DIR}/blue-zone_ed25519"* ]]
+	[[ "${joined}" == *"-i ${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519"* ]]
 	[[ "${joined}" == *"StrictHostKeyChecking=accept-new"* ]]
 	[[ "${joined}" == *"BatchMode=yes"* ]]
 	[[ "${joined}" == *"ConnectTimeout=10"* ]]
 }
 
 @test "build_guest_ssh_args:: fails when the lab key is missing" {
-	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519"
+	rm -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519"
 
 	run build_guest_ssh_args
 	[[ "${status}" -eq 1 ]]
@@ -193,15 +193,15 @@ INNER
 @test "ensure_ssh_key:: reuses an existing shared lab key pair" {
 	run ensure_ssh_key
 	[[ "${status}" -eq 0 ]]
-	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
-	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub" ]]
 }
 
 @test "ensure_ssh_key:: derives a missing .pub from the private key" {
-	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
+	rm -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub"
 	_write_fake_bin ssh-keygen <<'INNER'
 if [[ "${1:-}" == "-y" ]]; then
-	printf 'ssh-ed25519 AAAA derived\n'
+	printf 'ssh-mldsa44-ed25519 AAAA derived\n'
 	exit 0
 fi
 
@@ -210,8 +210,8 @@ INNER
 
 	run ensure_ssh_key
 	[[ "${status}" -eq 0 ]]
-	_assert_fake_call "ssh-keygen <-y> <-f> <${SSH_KEYS_DIR}/blue-zone_ed25519>"
-	[[ "$(cat "${SSH_KEYS_DIR}/blue-zone_ed25519.pub")" == "ssh-ed25519 AAAA derived" ]]
+	_assert_fake_call "ssh-keygen <-y> <-f> <${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519>"
+	[[ "$(cat "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub")" == "ssh-mldsa44-ed25519 AAAA derived" ]]
 }
 
 @test "ensure_ssh_key:: creates its missing key directory" {
@@ -227,20 +227,20 @@ for argument in "$@"; do
 done
 [[ -d "${key_path%/*}" ]] || exit 1
 printf 'private\n' >"${key_path}"
-printf 'ssh-ed25519 AAAA test\n' >"${key_path}.pub"
+printf 'ssh-mldsa44-ed25519 AAAA test\n' >"${key_path}.pub"
 EOF
 
 	run ensure_ssh_key
 	[[ "${status}" -eq 0 ]]
-	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
-	[[ -f "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" ]]
+	[[ -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub" ]]
 	[[ "$(stat -c '%a' "${SSH_KEYS_DIR}")" == "700" ]]
 }
 
 @test "guest_ssh_pubkey_base64:: encodes the shared lab public key" {
 	run guest_ssh_pubkey_base64
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "$(base64 <"${SSH_KEYS_DIR}/blue-zone_ed25519.pub" | tr -d '\n')" ]]
+	[[ "${output}" == "$(base64 <"${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub" | tr -d '\n')" ]]
 }
 
 @test "remote_ssh_stdin:: omits -n so callers can feed remote stdin" {

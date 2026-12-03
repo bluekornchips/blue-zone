@@ -33,7 +33,7 @@ blue_zone_ssh_keys_home() {
 ssh_key_path() {
 	local keys_dir
 	keys_dir="$(blue_zone_ssh_keys_home)" || return 1
-	printf '%s/blue-zone_ed25519' "${keys_dir}"
+	printf '%s/blue-zone_mldsa44_ed25519' "${keys_dir}"
 
 	return 0
 }
@@ -264,7 +264,7 @@ base64_encode_file() {
 	return 0
 }
 
-# Create the shared lab ed25519 key when missing and derive a missing .pub from it.
+# Create the shared lab mldsa44-ed25519 key when missing and derive a missing .pub from it.
 #
 # Side Effects:
 # - May run ssh-keygen under blue_zone_ssh_keys_home
@@ -281,7 +281,7 @@ ensure_ssh_key() {
 	if [[ ! -f "${key_path}" ]]; then
 		mkdir -p "${key_path%/*}" || return 1
 		chmod 0700 "${key_path%/*}" || return 1
-		if ! ssh-keygen -t ed25519 -N "" -f "${key_path}" >/dev/null; then
+		if ! ssh-keygen -t mldsa44-ed25519 -N "" -f "${key_path}" >/dev/null; then
 			echo "ensure_ssh_key:: failed to create ${key_path}" >&2
 			return 1
 		fi

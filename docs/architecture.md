@@ -133,13 +133,17 @@ it and reuses it. Profile bootstrap runs on every provision and skips the steps
 recorded under `.bootstrap`, so a run that stopped midway resumes. Use `--force`
 to rebuild the disposable root and re-bootstrap.
 Create always installs one shared workstation public key into every Debian VM
-and LXC guest. That single private key lives at `~/.config/blue-zone/ssh/blue-zone_ed25519`
-and is reused across all guests; Debian install uses cloud-init and
-`qm set --sshkeys`. When guest `config.json` includes `ip`, blue-zone writes a
-`Host` block for `name` into the derived config, `${BLUE_ZONE_HOME}/ssh/config`,
-with `IdentityFile` set to that shared key. blue-zone rewrites that file before
-each SSH call and each guest rsync call. A run that creates a guest clears its
-alias and HostName from `known_hosts` before the post-provision SSH wait.
+and LXC guest. That single private key lives at
+`~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519` and is reused across all
+guests. It is a hybrid ML-DSA-44 plus Ed25519 identity key. Provision mints it
+with `ssh-keygen -t mldsa44-ed25519` when missing. Workstation, Proxmox node,
+and guest OpenSSH must be 10.6 or newer so they accept `ssh-mldsa44-ed25519`.
+Debian install uses cloud-init and `qm set --sshkeys`. When guest `config.json`
+includes `ip`, blue-zone writes a `Host` block for `name` into the derived
+config, `${BLUE_ZONE_HOME}/ssh/config`, with `IdentityFile` set to that shared
+key. blue-zone rewrites that file before each SSH call and each guest rsync
+call. A run that creates a guest clears its alias and HostName from
+`known_hosts` before the post-provision SSH wait.
 
 Native packages run under systemd inside the CT. Docker nesting is not used.
 
