@@ -215,6 +215,69 @@ guest_lxc_power() {
 	return 0
 }
 
+# Run the LXC profile health hook on PVE_HOST when the CT is running.
+#
+# Reads environment:
+# - GUEST_VMID, GUEST_NAME, PVE_HOST, LXC_PROFILE, SERVICES
+# - MULLVAD_WG_INTERFACE when the profile is mullvad
+#
+# Returns:
+# - 0 on success, dry-run, or when the CT is absent or not running
+# - 1 when ownership or profile health fails
+guest_lxc_health() {
+	if dry_run_note "guest_lxc_health" \
+		"would run ${LXC_PROFILE}_health for configured VMID ${GUEST_VMID}"; then
+		return 0
+	fi
+
+	local status_output=""
+	local status=0
+	status_output="$(pve_ssh "pct status ${GUEST_VMID}" 2>&1)" || status=$?
+	if [[ "${status}" -ne 0 ]]; then
+		echo "guest_lxc_health:: VMID ${GUEST_VMID} absent; skip"
+		return 0
+	fi
+
+	local label=""
+	local state=""
+	read -r label state _ <<<"${status_output}" || true
+	if [[ "${label}" != "status:" || "${state}" != "running" ]]; then
+		echo "guest_lxc_health:: VMID ${GUEST_VMID} is ${state:-unknown}; skip"
+		return 0
+	fi
+
+	local files=(
+		"${DEFAULT_VALUES_FILES[@]}"
+		"${REPO_ROOT}/scripts/remote/proxmox-config.sh"
+	)
+	if [[ "${LXC_PROFILE}" == "mullvad" ]]; then
+		files+=("${REPO_ROOT}/scripts/guests/lxc/tailscale.sh")
+	fi
+	files+=(
+		"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
+		"${REPO_ROOT}/scripts/guests/lxc/health.sh"
+	)
+
+	local env_args=(
+		--env "LXC_PROFILE=${LXC_PROFILE}"
+		--env "SERVICES=${SERVICES:-}"
+		--env "MULLVAD_WG_INTERFACE=${MULLVAD_WG_INTERFACE:-${DEFAULT_MULLVAD_WG_INTERFACE:-}}"
+	)
+
+	echo "guest_lxc_health:: ${LXC_PROFILE}_health for VMID ${GUEST_VMID} on ${PVE_HOST}"
+	if ! pve_run_remote_files \
+		"${env_args[@]}" \
+		"${files[@]}" \
+		-- \
+		"${GUEST_VMID}" \
+		"${GUEST_NAME}"; then
+		echo "guest_lxc_health:: health failed for VMID ${GUEST_VMID}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 	echo "lxc.sh:: library, source it, do not execute it directly" >&2
 	exit 1

@@ -54,6 +54,43 @@ guest_dir() {
 	return 0
 }
 
+# Prints VMIDs that have a guests/<vmid>/config.json, one per line, sorted.
+#
+# Outputs:
+# - VMID lines on stdout, or nothing when the guests tree is missing or empty
+#
+# Returns:
+# - 0 when the home resolves
+# - 1 when the blue-zone home cannot be resolved
+list_guest_config_vmids() {
+	local home
+	home="$(blue_zone_home)" || return 1
+	local guests_dir="${home}/guests"
+	if [[ ! -d "${guests_dir}" ]]; then
+		return 0
+	fi
+
+	local dir
+	local vmids=()
+	for dir in "${guests_dir}"/*/; do
+		[[ -d "${dir}" ]] || continue
+		local vmid="${dir%/}"
+		vmid="${vmid##*/}"
+		[[ -f "${dir}config.json" ]] || continue
+		validate_vmid "${vmid}" || continue
+		vmids+=("${vmid}")
+	done
+	if [[ "${#vmids[@]}" -eq 0 ]]; then
+		return 0
+	fi
+
+	local sorted
+	sorted="$(printf '%s\n' "${vmids[@]}" | sort -n)" || return 1
+	printf '%s\n' "${sorted}"
+
+	return 0
+}
+
 # Prints the config.json path for one guest.
 #
 # Inputs:

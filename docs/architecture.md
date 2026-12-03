@@ -250,4 +250,6 @@ Providers:
 
 ## Release gates
 
-`make check` runs formatting, ShellCheck, and Bats.
+`make lint` runs ShellCheck. `make test` runs Bats. `make e2e` runs
+test, lint, and `blue-zone health` for configured running LXC guests.
+No guest configs means the health step skips.

@@ -27,6 +27,7 @@ setup() {
 	[[ "${output}" == *"backup"* ]]
 	[[ "${output}" == *"compose"* ]]
 	[[ "${output}" == *"proxmox"* ]]
+	[[ "${output}" == *"health"* ]]
 	[[ "${output}" == *"guest <vmid> [destroy|--force]"* ]]
 	[[ "${output}" == *"guest <vmid> start|stop|restart"* ]]
 }

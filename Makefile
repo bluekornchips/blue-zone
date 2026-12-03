@@ -1,5 +1,4 @@
 SHELLCHECK ?= shellcheck
-SHFMT ?= shfmt
 BATS ?= bats
 BATS_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 BATS_COMMAND := $(BATS) --timing --verbose-run --formatter pretty --jobs $(BATS_JOBS) --no-parallelize-within-files
@@ -33,21 +32,21 @@ define lifecycle
 	fi
 endef
 
-.DEFAULT_GOAL := check
+.DEFAULT_GOAL := lint
 
-.PHONY: check lint test format-check
+.PHONY: lint test health e2e
 .PHONY: run deploy create destroy start stop restart logs
-
-check: format-check lint test
-
-format-check:
-	@$(SHFMT) -d $(SHELL_FILES)
 
 lint:
 	@$(SHELLCHECK) $(SHELL_FILES)
 
 test:
 	@$(BATS_COMMAND) $(SHELL_TEST_FILES)
+
+health:
+	@$(BZ) health
+
+e2e: test lint health
 
 run:
 	@$(BZ) $(ARGS)

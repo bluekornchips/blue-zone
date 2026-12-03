@@ -30,7 +30,7 @@ Workstation:
 - `sha256sum` or `shasum` for install and backup digests
 - curl and age for OPNsense API backups
 - Docker with the Compose plugin for validation
-- Bats 1.5 or newer, ShellCheck, and shfmt for development
+- Bats 1.5 or newer and ShellCheck for development
 
 Proxmox node:
 
@@ -275,13 +275,15 @@ OPNsense, Compose Make targets, and day-to-day `pct` power control is in
 
 ## Verification
 
-Run the full local gate:
-
 ```bash
-make check
+make lint
+make test
+make e2e
 ```
 
-This runs formatting, ShellCheck, and Bats.
+`make lint` runs ShellCheck. `make test` runs Bats. `make e2e` runs
+test, lint, then LXC profile health for running guests that have local
+config. Missing guest configs skip the health step.
 
 No command in the test suite contacts a Proxmox node or destroys a VM.
 

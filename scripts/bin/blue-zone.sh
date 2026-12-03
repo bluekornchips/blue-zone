@@ -15,6 +15,7 @@ Commands:
   compose <vmid> create|destroy|start|stop|restart [service]
   compose <vmid> logs <service>
   proxmox setup <pve_host> [-r|--dry-run]
+  health
 
 Guest config is read from ~/.config/blue-zone/guests/<vmid>/config.json.
 Proxmox node config is read from ~/.config/blue-zone/proxmox/.
@@ -355,6 +356,22 @@ _proxmox() {
 	esac
 }
 
+# Runs health checks for configured running LXC guests.
+#
+# Returns:
+# - 0 when there is nothing to check or every check passes
+# - 1 on failure
+_health() {
+	bootstrap_command "health.sh" jq ssh || return 1
+	if [[ $# -gt 0 ]]; then
+		echo "_health:: unexpected argument '${1}'" >&2
+		return 1
+	fi
+	run_health
+
+	return $?
+}
+
 main() {
 	load_repo || return 1
 	if [[ $# -eq 0 ]]; then
@@ -382,6 +399,9 @@ main() {
 		;;
 	proxmox)
 		_proxmox "$@"
+		;;
+	health)
+		_health "$@"
 		;;
 	home)
 		blue_zone_home || return 1
