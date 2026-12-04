@@ -18,7 +18,7 @@
 # - 1 on missing or unsafe inputs, decrypt, upload, or remote failure
 restore_opnsense_config() {
 	local guest_root
-	guest_root="$(guest_dir "${GUEST_VMID}")" || return 1
+	guest_root="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")" || return 1
 	local encrypted="${guest_root}/opnsense/config.xml.age"
 	local secrets="${guest_root}/opnsense/secrets.env"
 	local home

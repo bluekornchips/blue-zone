@@ -234,9 +234,9 @@ EOF
 @test "copy_local_overrides:: pushes every local per-service file onto the guest" {
 	GUEST_VMID="100"
 	export GUEST_VMID
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/frigate"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate"
 	printf 'FRIGATE_CAMERA_1_URL=rtsp://example\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/frigate/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate/secrets.env"
 	SSH_MKTEMP_PATH="/opt/blue-zone/data/frigate/.blue-zone-copy.mock"
 	export SSH_MKTEMP_PATH
 	_setup_install_ssh
@@ -360,9 +360,9 @@ EOF
 	SSH_FAIL_MATCH="secrets.env"
 	SSH_MKTEMP_PATH="/opt/blue-zone/data/frigate/.blue-zone-copy.mock"
 	export GUEST_VMID FORCE SSH_FAIL_MATCH SSH_MKTEMP_PATH
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/frigate/config"
-	printf 'one=1\n' >"${BLUE_ZONE_HOME}/guests/100/frigate/secrets.env"
-	printf 'two=2\n' >"${BLUE_ZONE_HOME}/guests/100/frigate/config/extra.yaml"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate/config"
+	printf 'one=1\n' >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate/secrets.env"
+	printf 'two=2\n' >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate/config/extra.yaml"
 	_setup_install_ssh
 
 	INSTALL_PUBLISH_RECORDS=()
@@ -389,13 +389,13 @@ EOF
 }
 
 @test "blue-zone install:: rejects unsupported service flags" {
-	_run_entry install 100 --unknown
+	_run_entry install test-pve 100 --unknown
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unknown service"* ]]
 }
 
 @test "blue-zone install:: dry-run stages selected service files" {
-	_run_entry install 100 --forgejo --frigate --dry-run
+	_run_entry install test-pve 100 --forgejo --frigate --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"Docker CE"* ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
@@ -403,17 +403,17 @@ EOF
 }
 
 @test "blue-zone install:: dry-run also stages local per-service override files" {
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/frigate"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate"
 	printf 'FRIGATE_CAMERA_1_URL=rtsp://example\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/frigate/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate/secrets.env"
 
-	_run_entry install 100 --frigate --dry-run
+	_run_entry install test-pve 100 --frigate --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/frigate/secrets.env"* ]]
 }
 
 @test "blue-zone install:: dry-run uses default staging for forgejo" {
-	_run_entry install 100 --forgejo --dry-run
+	_run_entry install test-pve 100 --forgejo --dry-run
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"/opt/blue-zone/data/forgejo"* ]]
 	[[ "${output}" != *"config/service/frigate/config.yaml"* ]]

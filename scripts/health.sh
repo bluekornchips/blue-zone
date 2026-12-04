@@ -16,26 +16,42 @@ source "${BASH_SOURCE%/*}/lib/proxmox/common.sh"
 run_health() {
 	local home
 	home="$(blue_zone_home)" || return 1
-	local vmids=()
-	local vmid
-	while IFS= read -r vmid; do
-		[[ -n "${vmid}" ]] || continue
-		vmids+=("${vmid}")
-	done < <(list_guest_config_vmids) || return 1
+	local hosts=()
+	local pve_host
+	while IFS= read -r pve_host; do
+		[[ -n "${pve_host}" ]] || continue
+		hosts+=("${pve_host}")
+	done < <(list_host_aliases) || return 1
 
-	if [[ "${#vmids[@]}" -eq 0 ]]; then
-		echo "run_health:: no guest configs under ${home}/guests; skip"
+	if [[ "${#hosts[@]}" -eq 0 ]]; then
+		echo "run_health:: no host trees under ${home}/hosts; skip"
 		return 0
 	fi
 
-	for vmid in "${vmids[@]}"; do
-		load_guest_config "${vmid}" || return 1
-		if [[ "${GUEST_TYPE}" != "lxc" ]]; then
-			echo "run_health:: VMID ${vmid} type ${GUEST_TYPE}; skip"
-			continue
-		fi
-		guest_lxc_health || return 1
+	local found=0
+	for pve_host in "${hosts[@]}"; do
+		local vmids=()
+		local vmid
+		while IFS= read -r vmid; do
+			[[ -n "${vmid}" ]] || continue
+			vmids+=("${vmid}")
+		done < <(list_guest_config_vmids "${pve_host}") || return 1
+
+		for vmid in "${vmids[@]}"; do
+			found=1
+			load_guest_config "${pve_host}" "${vmid}" || return 1
+			if [[ "${GUEST_TYPE}" != "lxc" ]]; then
+				echo "run_health:: ${pve_host} VMID ${vmid} type ${GUEST_TYPE}; skip"
+				continue
+			fi
+			guest_lxc_health || return 1
+		done
 	done
+
+	if [[ "${found}" -eq 0 ]]; then
+		echo "run_health:: no guest configs under ${home}/hosts; skip"
+		return 0
+	fi
 
 	return 0
 }

@@ -1,7 +1,6 @@
 {
   "type": "lxc",
   "profile": "lmstudio",
-  "pve_host": "pve-node",
   "name": "lmstudio-node",
   "storage": "local-lvm",
   "ostemplate": "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst",

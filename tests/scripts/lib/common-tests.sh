@@ -44,14 +44,14 @@ usage() {
 	[[ "${output}" == "${BLUE_ZONE_HOME}" ]]
 }
 
-@test "default_backups_dir:: defaults under ~/.config/blue-zone/backups" {
+@test "default_backups_dir:: defaults under ~/.config/blue-zone/hosts/<alias>/backups" {
 	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
-	run default_backups_dir
+	run default_backups_dir test-pve
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/.config/blue-zone/backups" ]]
+	[[ "${output}" == "${HOME}/.config/blue-zone/hosts/test-pve/backups" ]]
 }
 
 @test "blue_zone_ssh_keys_home:: defaults under ~/.config/blue-zone/ssh" {
@@ -74,18 +74,18 @@ usage() {
 	[[ "${output}" == "${custom_keys}" ]]
 }
 
-@test "guest_config_path:: uses guests/<vmid>/config.json under blue-zone home" {
+@test "guest_config_path:: uses hosts/<alias>/guests/<vmid>/config.json under blue-zone home" {
 	unset BLUE_ZONE_HOME
 	HOME="${BATS_TEST_TMPDIR}/home"
 	export HOME
 
-	run guest_config_path 100
+	run guest_config_path test-pve 100
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${HOME}/.config/blue-zone/guests/100/config.json" ]]
+	[[ "${output}" == "${HOME}/.config/blue-zone/hosts/test-pve/guests/100/config.json" ]]
 }
 
 @test "load_guest_config:: exports validated guest facts" {
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${GUEST_TYPE}" == "debian" ]]
 	[[ "${PVE_HOST}" == "test-pve" ]]
 	[[ "${GUEST_NAME}" == "test-guest" ]]
@@ -94,27 +94,27 @@ usage() {
 }
 
 @test "load_guest_config:: rejects missing required fields" {
-	printf '{"type":"debian","pve_host":"test-pve","name":"","storage":"local-lvm"}\n' \
+	printf '{"type":"debian","name":"","storage":"local-lvm"}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"required"* ]]
 }
 
 @test "load_guest_config:: ignores unknown Debian fields" {
-	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","unknown_field":"unused"}\n' \
+	printf '{"type":"debian","name":"test-guest","unknown_field":"unused"}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${GUEST_USER}" == "root" ]]
 }
 
 @test "load_guest_config:: rejects guest and template ID collision" {
-	printf '{"type":"debian","pve_host":"test-pve","name":"test-guest","template":100}\n' \
+	printf '{"type":"debian","name":"test-guest","template":100}\n' \
 		>"${LOCAL_CONFIG_FILE}"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"cannot equal"* ]]
 }
@@ -124,7 +124,6 @@ usage() {
 {
   "type": "lxc",
   "profile": "lmstudio",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.52/24",
@@ -132,7 +131,7 @@ usage() {
 }
 EOF
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${GUEST_TYPE}" == "lxc" ]]
 	[[ "${LXC_PROFILE}" == "lmstudio" ]]
 	[[ "${LXC_BRIDGE}" == "vmbr0" ]]
@@ -148,19 +147,18 @@ EOF
 {
   "type": "lxc",
   "profile": "syncthing",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.53/24",
   "gateway": "203.0.113.1"
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/syncthing"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/syncthing"
 	printf 'SYNCTHING_GUI_PASSWORD=secret\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/syncthing/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/syncthing/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/syncthing/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/syncthing/secrets.env"
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${GUEST_TYPE}" == "lxc" ]]
 	[[ "${LXC_PROFILE}" == "syncthing" ]]
 	[[ "${MEMORY_MB}" == "512" ]]
@@ -175,7 +173,6 @@ EOF
 {
   "type": "lxc",
   "profile": "lmstudio",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "unknown_field": "unused",
   "bridge": "vmbr0",
@@ -184,7 +181,7 @@ EOF
 }
 EOF
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${GUEST_USER}" == "root" ]]
 }
 
@@ -193,7 +190,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -201,12 +197,12 @@ EOF
   "state_path": "/var/lib/blue-zone/guests/100/tailscale"
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${LXC_PROFILE}" == "tailscale" ]]
 	[[ "${MEMORY_MB}" == "512" ]]
 	[[ "${LXC_ROOTFS_GB}" == "4" ]]
@@ -220,7 +216,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -232,12 +227,12 @@ EOF
   }
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${SERVICES}" == "exit,frigate:200" ]]
 	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
 	[[ "${FRIGATE_VMID}" == "200" ]]
@@ -248,7 +243,6 @@ EOF
 {
   "type": "lxc",
   "profile": "mullvad",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -257,13 +251,13 @@ EOF
 }
 EOF
 	# shellcheck disable=SC2031
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/mullvad"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/mullvad"
 	# shellcheck disable=SC2031
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/mullvad/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/mullvad/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/mullvad/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/mullvad/secrets.env"
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${LXC_PROFILE}" == "mullvad" ]]
 	[[ "${SERVICES}" == "exit" ]]
 	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
@@ -274,7 +268,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -283,12 +276,12 @@ EOF
   "services": {}
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${SERVICES}" == "" ]]
 	[[ "${LAN_CIDR}" == "" ]]
 	[[ "${FRIGATE_VMID}" == "" ]]
@@ -299,7 +292,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -308,12 +300,12 @@ EOF
   "services": ["exit", "frigate"]
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"services must be an object"* ]]
 }
@@ -323,7 +315,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -334,12 +325,12 @@ EOF
   }
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"services.exit must be true or false"* ]]
 }
@@ -349,7 +340,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -360,35 +350,34 @@ EOF
   }
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"services.frigate must be an integer VMID"* ]]
 }
 
 @test "guest_lan_ip:: returns the guest LAN address without CIDR" {
-	mkdir -p "${BLUE_ZONE_HOME}/guests/200"
-	cat >"${BLUE_ZONE_HOME}/guests/200/config.json" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/200"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/200/config.json" <<'EOF'
 {
   "type": "debian",
-  "pve_host": "test-pve",
   "name": "frigate-guest",
   "ip": "203.0.113.10/24",
   "gateway": "203.0.113.1"
 }
 EOF
 
-	run guest_lan_ip 200
+	run guest_lan_ip test-pve 200
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == "203.0.113.10" ]]
 }
 
 @test "guest_lan_ip:: fails when the guest config is missing" {
-	run guest_lan_ip 999
+	run guest_lan_ip test-pve 999
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"missing"* ]]
 }
@@ -398,7 +387,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -409,12 +397,12 @@ EOF
   }
 }
 EOF
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/tailscale"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale"
 	printf 'TS_AUTHKEY=tskey-test\n' \
-		>"${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/tailscale/secrets.env"
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/tailscale/secrets.env"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"unsupported service"* ]]
 }
@@ -423,14 +411,13 @@ EOF
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "opnsense",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "template": 9100,
   "nics": [{"bridge": "vmbr0"}]
 }
 EOF
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"two nics"* ]]
 }
@@ -439,7 +426,6 @@ EOF
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "opnsense",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "unknown_field": "unused",
   "template": 9100,
@@ -450,7 +436,7 @@ EOF
 }
 EOF
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ -z "${GUEST_USER}" ]]
 }
 
@@ -458,7 +444,6 @@ EOF
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "opnsense",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "template": 9100,
   "nics": [
@@ -468,7 +453,7 @@ EOF
 }
 EOF
 
-	load_guest_config 100
+	load_guest_config test-pve 100
 	[[ "${GUEST_TYPE}" == "opnsense" ]]
 	[[ "${MEMORY_MB}" == "4096" ]]
 	[[ "${CORES}" == "2" ]]
@@ -482,10 +467,11 @@ EOF
 Host bare-alias
   User root
 EOF
-	printf '{"type":"debian","pve_host":"bare-alias","name":"test-guest"}\n' \
-		>"${LOCAL_CONFIG_FILE}"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/bare-alias/guests/100"
+	printf '{"type":"debian","name":"test-guest"}\n' \
+		>"${BLUE_ZONE_HOME}/hosts/bare-alias/guests/100/config.json"
 
-	run load_guest_config 100
+	run load_guest_config bare-alias 100
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"HostName"* ]]
 }
@@ -496,14 +482,13 @@ EOF
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "debian",
-  "pve_host": "test-pve",
   "name": "fresh-guest",
   "ip": "203.0.113.88/24",
   "gateway": "203.0.113.1"
 }
 EOF
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 0 ]]
 	grep -Fxq 'Host fresh-guest' "${BLUE_ZONE_HOME}/ssh/config"
 	grep -Fxq '  HostName 203.0.113.88' "${BLUE_ZONE_HOME}/ssh/config"
@@ -514,7 +499,7 @@ EOF
 @test "load_guest_config:: does not create the lab key" {
 	rm -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub"
 
-	run load_guest_config 100
+	run load_guest_config test-pve 100
 	[[ "${status}" -eq 0 ]]
 	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" ]]
 	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub" ]]

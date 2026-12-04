@@ -44,7 +44,7 @@ backup_provider_opnsense() {
 # - $2: private 0700 dir for plaintext, owned and removed by backup_provider_opnsense
 #
 # Reads environment:
-# - GUEST_VMID, BACKUPS_DIR, DEFAULT_OPNSENSE_BACKUP_RETENTION
+# - PVE_HOST, GUEST_VMID, DEFAULT_OPNSENSE_BACKUP_RETENTION
 # - OPNsense secrets from the guest opnsense/secrets.env file
 #
 # Side Effects:
@@ -60,7 +60,7 @@ backup_opnsense_stage() {
 	local staging_root="$1"
 	local plain_dir="$2"
 	local guest_root
-	guest_root="$(guest_dir "${GUEST_VMID}")" || return 1
+	guest_root="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")" || return 1
 	local secrets="${guest_root}/opnsense/secrets.env"
 	local target
 	target="$(backup_config_path)" || return 1

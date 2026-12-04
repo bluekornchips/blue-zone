@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Proxmox node setup orchestrator.
-# Owns ~/.config/blue-zone/proxmox/ on the workstation.
+# Owns ~/.config/blue-zone/hosts/<pve_alias>/proxmox/ on the workstation.
 # Harden, Tailscale, and SMTP live under scripts/lib/proxmox/.
 #
 
@@ -16,8 +16,8 @@ source "${BASH_SOURCE%/*}/lib/proxmox/smtp.sh"
 # - remaining args: <pve_host> [-r|--dry-run]
 #
 # Reads:
-# - ~/.config/blue-zone/proxmox/secrets.env
-# - ~/.config/blue-zone/proxmox/notifications.json
+# - ~/.config/blue-zone/hosts/<pve_alias>/proxmox/secrets.env
+# - ~/.config/blue-zone/hosts/<pve_alias>/proxmox/notifications.json
 #
 # Returns:
 # - 0 on success
@@ -60,7 +60,7 @@ proxmox_setup() {
 	export PVE_HOST
 
 	local pve_dir
-	pve_dir="$(proxmox_dir)" || return 1
+	pve_dir="$(proxmox_dir "${pve_host}")" || return 1
 	local secrets_path="${pve_dir}/secrets.env"
 	local notifications_path="${pve_dir}/notifications.json"
 

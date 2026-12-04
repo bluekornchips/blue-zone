@@ -1,6 +1,5 @@
 {
   "type": "opnsense",
-  "pve_host": "pve-node",
   "name": "router-node",
   "storage": "local-lvm",
   "template": 9100,

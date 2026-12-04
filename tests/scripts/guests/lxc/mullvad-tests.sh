@@ -21,6 +21,8 @@ setup() {
 	source "${REPO_ROOT}/scripts/guests/lxc/mullvad.sh"
 	VMID=104
 	GUEST_VMID=104
+	TEST_PVE_HOST="test-pve"
+	PVE_HOST="test-pve"
 	TS_AUTHKEY="tskey-test"
 	TS_EXTRA_ARGS=""
 	SERVICES="exit"
@@ -28,7 +30,7 @@ setup() {
 	FRIGATE_TARGET=""
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
 	HOST_DEV_ROOT="${FAKE_ROOT}"
-	export VMID GUEST_VMID TS_AUTHKEY TS_EXTRA_ARGS SERVICES LAN_CIDR
+	export VMID GUEST_VMID TEST_PVE_HOST PVE_HOST TS_AUTHKEY TS_EXTRA_ARGS SERVICES LAN_CIDR
 	export FRIGATE_TARGET BLUE_ZONE_HOME HOST_DEV_ROOT
 	mkdir -p "${FAKE_ROOT}/dev/net"
 	: >"${FAKE_ROOT}/dev/net/tun"
@@ -41,7 +43,7 @@ INNER
 }
 
 _write_mullvad_config() {
-	local dir="${BLUE_ZONE_HOME}/guests/${GUEST_VMID}/mullvad"
+	local dir="${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/${GUEST_VMID}/mullvad"
 	mkdir -p "${dir}"
 	cat >"${dir}/mullvad.conf" <<'EOF'
 [Interface]

@@ -13,9 +13,10 @@ setup() {
 	_setup_local_config
 	unset AGE_IDENTITY
 	GUEST_VMID="100"
-	export GUEST_VMID
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/opnsense" "${BLUE_ZONE_HOME}/keys"
-	: >"${BLUE_ZONE_HOME}/guests/100/opnsense/config.xml.age"
+	PVE_HOST="${TEST_PVE_HOST}"
+	export GUEST_VMID PVE_HOST
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense" "${BLUE_ZONE_HOME}/keys"
+	: >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/config.xml.age"
 
 	return 0
 }

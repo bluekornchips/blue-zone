@@ -38,16 +38,17 @@ chmod 0750 "${state}"
 `rootfs_gb` only sizes the disposable CT root. It does not cap sync data.
 
 Set `type` to `lxc` and `profile` to `syncthing` in `config.json`. Put
-`SYNCTHING_GUI_PASSWORD` in `guests/<vmid>/syncthing/secrets.env`.
+`SYNCTHING_GUI_PASSWORD` in
+`hosts/<pve_host>/guests/<vmid>/syncthing/secrets.env`.
 
 ```bash
 vmid=103
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/guests/${vmid}"
-cp -a examples/guests/syncthing/. "${home}/guests/${vmid}/"
-chmod 600 "${home}/guests/${vmid}/syncthing/secrets.env"
-./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
-./scripts/bin/blue-zone.sh guest "${vmid}"
+mkdir -p "${home}/hosts/pve-node/guests/${vmid}"
+cp -a examples/guests/syncthing/. "${home}/hosts/pve-node/guests/${vmid}/"
+chmod 600 "${home}/hosts/pve-node/guests/${vmid}/syncthing/secrets.env"
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}" --dry-run
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}"
 ```
 
 Replace documentation addresses with real LAN values. Provision prints the

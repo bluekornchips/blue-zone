@@ -5,7 +5,10 @@ Example tree:
 
 Install the NVIDIA driver on the Proxmox host first so `/dev/nvidia*` and
 `nvidia-smi` work. blue-zone does not install host drivers and does not use
-VFIO passthrough for this profile.
+VFIO passthrough for this profile. Before the first real provision, set
+`DEFAULT_NVIDIA_DRIVER_SHA256` in `config/guests/lmstudio.sh` to the SHA-256
+digest of a trusted matching host driver `.run` installer. An empty digest
+fails NVIDIA userspace bootstrap.
 
 Set `type` to `lxc` and `profile` to `lmstudio` in `config.json`. Provision
 creates an unprivileged CT, binds host state from
@@ -18,10 +21,10 @@ is reachable.
 ```bash
 vmid=102
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/guests/${vmid}"
-cp -a examples/guests/lmstudio/. "${home}/guests/${vmid}/"
-./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
-./scripts/bin/blue-zone.sh guest "${vmid}"
+mkdir -p "${home}/hosts/pve-node/guests/${vmid}"
+cp -a examples/guests/lmstudio/. "${home}/hosts/pve-node/guests/${vmid}/"
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}" --dry-run
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}"
 ```
 
 Allowlisted clients reach the CT over the LAN only. Do not publish Funnel or
@@ -62,7 +65,7 @@ From an allowlisted PC:
 ```bash
 vmid=102
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-ct_ip="$(jq -r '.ip | split("/")[0]' "${home}/guests/${vmid}/config.json")"
+ct_ip="$(jq -r '.ip | split("/")[0]' "${home}/hosts/pve-node/guests/${vmid}/config.json")"
 curl -fsS "http://${ct_ip}:1234/v1/models"
 model_id="$(curl -fsS "http://${ct_ip}:1234/v1/models" | jq -r '.data[] | select(.id | test("embed";"i") | not) | .id' | head -n1)"
 curl -fsS "http://${ct_ip}:1234/v1/chat/completions" \

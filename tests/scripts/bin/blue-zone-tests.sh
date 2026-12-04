@@ -28,8 +28,8 @@ setup() {
 	[[ "${output}" == *"compose"* ]]
 	[[ "${output}" == *"proxmox"* ]]
 	[[ "${output}" == *"health"* ]]
-	[[ "${output}" == *"guest <vmid> [destroy|--force]"* ]]
-	[[ "${output}" == *"guest <vmid> start|stop|restart"* ]]
+	[[ "${output}" == *"guest <pve_host> <vmid> [destroy|--force]"* ]]
+	[[ "${output}" == *"guest <pve_host> <vmid> start|stop|restart"* ]]
 }
 
 @test "blue-zone:: unknown command fails" {

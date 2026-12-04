@@ -123,7 +123,7 @@ mullvad_provision_env() {
 
 	_mullvad_require_value GUEST_VMID || return 1
 	tailscale_provision_env || return 1
-	guest_config="$(guest_dir "${GUEST_VMID}")/mullvad/mullvad.conf"
+	guest_config="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")/mullvad/mullvad.conf"
 	if [[ ! -f "${guest_config}" ]]; then
 		echo "mullvad_provision_env:: missing ${guest_config}" >&2
 		return 1

@@ -11,9 +11,9 @@ Copy the dedicated example tree:
 ```bash
 vmid=104
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/guests/${vmid}"
-cp -a examples/guests/mullvad/. "${home}/guests/${vmid}/"
-chmod 600 "${home}/guests/${vmid}/mullvad/secrets.env"
+mkdir -p "${home}/hosts/pve-node/guests/${vmid}"
+cp -a examples/guests/mullvad/. "${home}/hosts/pve-node/guests/${vmid}/"
+chmod 600 "${home}/hosts/pve-node/guests/${vmid}/mullvad/secrets.env"
 ```
 
 Set real network and Proxmox values in `config.json`, then put the Tailscale
@@ -31,7 +31,7 @@ auth key in `mullvad/secrets.env`.
 vmid=104
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 install -m 600 ~/Downloads/se-got-wg-001.conf \
-  "${home}/guests/${vmid}/mullvad/mullvad.conf"
+  "${home}/hosts/pve-node/guests/${vmid}/mullvad/mullvad.conf"
 ```
 
 blue-zone installs this file verbatim. It does not filter, merge, or add
@@ -42,8 +42,8 @@ placeholder is tracked at
 Provision or rebuild the guest:
 
 ```bash
-./scripts/bin/blue-zone.sh guest 104 --dry-run
-./scripts/bin/blue-zone.sh guest 104
+./scripts/bin/blue-zone.sh guest pve-node 104 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 104
 ```
 
 ## How it works
@@ -88,8 +88,9 @@ From a client using this Tailscale exit node:
 
 ## Operations
 
-- Rebuild with `guest --force` after replacing `mullvad.conf`; existing CTs run
-  health checks and skip bootstrap.
+- Re-running `guest` on an existing managed CT reinstalls the supplied
+  `mullvad.conf` and brings Tailscale up again. Use `guest --force` when the
+  disposable root itself must be rebuilt.
 - If WireGuard fails, inspect
   `journalctl -u wg-quick@wg-mullvad` inside the guest.
-- To change relay, generate a replacement `mullvad.conf` and rebuild.
+- To change relay, generate a replacement `mullvad.conf` and re-run `guest`.

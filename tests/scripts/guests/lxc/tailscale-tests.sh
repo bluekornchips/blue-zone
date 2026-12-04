@@ -25,11 +25,12 @@ setup() {
 	LAN_CIDR=""
 	FRIGATE_TARGET=""
 	FRIGATE_VMID=""
+	TEST_PVE_HOST="test-pve"
 	PVE_HOST="test-pve"
 	HOST_DEV_ROOT="${FAKE_ROOT}"
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
 	export VMID TS_AUTHKEY TS_EXTRA_ARGS SERVICES
-	export LAN_CIDR FRIGATE_TARGET FRIGATE_VMID PVE_HOST HOST_DEV_ROOT BLUE_ZONE_HOME
+	export LAN_CIDR FRIGATE_TARGET FRIGATE_VMID TEST_PVE_HOST PVE_HOST HOST_DEV_ROOT BLUE_ZONE_HOME
 	mkdir -p "${FAKE_ROOT}/dev/net"
 	: >"${FAKE_ROOT}/dev/net/tun"
 	_write_fake_bin pct <<'INNER'
@@ -41,11 +42,10 @@ INNER
 }
 
 _write_frigate_guest_config() {
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
-	cat >"${BLUE_ZONE_HOME}/guests/100/config.json" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/config.json" <<'EOF'
 {
   "type": "debian",
-  "pve_host": "test-pve",
   "name": "frigate-guest",
   "ip": "203.0.113.10/24",
   "gateway": "203.0.113.1"

@@ -20,8 +20,8 @@ setup() {
 	GUEST_USER="root"
 	GUEST_VMID="100"
 	export GUEST_NAME GUEST_USER GUEST_VMID
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/forgejo" \
-		"${BLUE_ZONE_HOME}/guests/100/frigate"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/forgejo" \
+		"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate"
 
 	return 0
 }
@@ -44,8 +44,8 @@ setup() {
 }
 
 @test "run_compose:: create with no service fails when none are staged" {
-	rm -rf "${BLUE_ZONE_HOME}/guests/100/forgejo" \
-		"${BLUE_ZONE_HOME}/guests/100/frigate"
+	rm -rf "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/forgejo" \
+		"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/frigate"
 
 	run run_compose create
 	[[ "${status}" -eq 1 ]]
@@ -132,7 +132,7 @@ setup() {
 }
 
 @test "blue-zone compose:: CLI smoke dispatches logs through guest SSH" {
-	_run_entry compose 100 logs frigate
+	_run_entry compose test-pve 100 logs frigate
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"--project-directory /opt/blue-zone/data/frigate"* ]]
 	[[ "${output}" == *"logs --follow"* ]]

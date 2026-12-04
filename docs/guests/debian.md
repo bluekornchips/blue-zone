@@ -31,11 +31,12 @@ layout from its installation guide. Forgejo publishes SSH and HTTP on
 proxy. After the first-run wizard, set `INSTALL_LOCK` in the Forgejo config.
 
 Workstation environment variables do not reach Compose over SSH. Each service
-Compose run uses that service's staging directory as the project directory, so
-a guest `secrets.env` next to that service's compose file is loaded for that
-service.
+Compose run uses that service's staging directory as the project directory.
+Frigate loads a guest `secrets.env` beside its compose file through its
+tracked `env_file` declaration. Forgejo does not.
 
-Install pushes every file below `~/.config/blue-zone/guests/<vmid>/<service>/` onto
+Install pushes every file below
+`~/.config/blue-zone/hosts/<pve_host>/guests/<vmid>/<service>/` onto
 the guest at the matching path below `/opt/blue-zone/data/<service>/`. No local
 override directory means nothing extra is pushed for that service.
 
@@ -47,10 +48,10 @@ and low resolution RTSP URLs for each camera, then install:
 ```bash
 vmid=100
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/guests/${vmid}/frigate"
+mkdir -p "${home}/hosts/pve-node/guests/${vmid}/frigate"
 cp examples/guests/debian/frigate/secrets.env \
-  "${home}/guests/${vmid}/frigate/secrets.env"
-chmod 600 "${home}/guests/${vmid}/frigate/secrets.env"
+  "${home}/hosts/pve-node/guests/${vmid}/frigate/secrets.env"
+chmod 600 "${home}/hosts/pve-node/guests/${vmid}/frigate/secrets.env"
 ```
 
 ```bash
@@ -67,18 +68,19 @@ for three days without audio. OpenVINO on CPU tracks people, cats, and dogs
 at 5 FPS on the small substreams only, with contrast motion and score filters.
 
 ```bash
-make deploy VMID=100 SERVICE=frigate
+make deploy PVE_HOST=pve-node VMID=100 SERVICE=frigate
 ```
 
 Install skips a guest file whose SHA-256 digest already matches the local file.
-When the digest differs, install asks first on stderr; answer `y` or `yes` on
-stdin to overwrite. `--force` overwrites without that prompt.
+When a tracked file differs, use `--force` to overwrite it. An interactive
+confirmation prompt shares stdin with the install metadata loop and is not a
+reliable path.
 
 On first boot with no users, Frigate prints an admin password to the container
 log. Read it with:
 
 ```bash
-./scripts/bin/blue-zone.sh compose 100 logs frigate
+./scripts/bin/blue-zone.sh compose pve-node 100 logs frigate
 ```
 
 Log in as `admin` with that password, then set your own under Settings > Users.
@@ -100,10 +102,12 @@ Publish Frigate through the Tailscale LXC profile `frigate` service. See
 
 Install stages each selected service under `/opt/blue-zone/data/<name>/` on
 the guest, with `docker-compose.yaml` next to that service's data and config.
-On the guest, `~/blue-zone` symlinks to `/opt/blue-zone/data`, a shortcut into
-that same tree for anyone who logs in directly. The `compose` command
-creates, destroys, starts, stops, restarts, or tails one named service, or every
-installed service, through the same SSH transport as other guest work.
+When the guest has a data disk with a filesystem UUID, cloud-init also creates
+`/root/blue-zone` as a symlink to `/opt/blue-zone/data`. Without a data disk,
+use `/opt/blue-zone/data` directly. The `compose` command creates, destroys,
+starts, stops, restarts, or tails one named service, or every supported
+install service that has a workstation override directory under the guest
+tree, through the same SSH transport as other guest work.
 `create` builds the container if missing then starts it; `destroy` removes
 it; `start`, `stop`, and `restart` act on an existing container without
 creating or removing it. `compose logs` needs a service name. Provisioned VMs
@@ -113,20 +117,21 @@ Compose restart policies.
 Make targets route to the CLI for Docker Compose on Debian service guests:
 
 ```bash
-make deploy VMID=100 SERVICE=frigate
-make create VMID=100
-make logs VMID=100 SERVICE=frigate
-make stop VMID=100
-make start VMID=100
-make restart VMID=100 SERVICE=frigate
-make destroy VMID=100
+make deploy PVE_HOST=pve-node VMID=100 SERVICE=frigate
+make create PVE_HOST=pve-node VMID=100
+make logs PVE_HOST=pve-node VMID=100 SERVICE=frigate
+make stop PVE_HOST=pve-node VMID=100
+make start PVE_HOST=pve-node VMID=100
+make restart PVE_HOST=pve-node VMID=100 SERVICE=frigate
+make destroy PVE_HOST=pve-node VMID=100
 ```
 
 `create`, `destroy`, `start`, `stop`, `restart`, `logs`, and `deploy` require
-`VMID=`. `logs` also requires `SERVICE=`, and `deploy` requires it on a Debian
-guest. On a Debian guest, `make deploy` runs `install --force` and then
-`compose create`, joined with `&&`, so compose runs only after install succeeds.
-On an `lxc` guest, `make deploy` runs `guest <vmid> --force` instead.
+`PVE_HOST=` and `VMID=`. `logs` also requires `SERVICE=`, and `deploy` requires
+it on a Debian guest. On a Debian guest, `make deploy` runs `install --force`
+and then `compose create`, joined with `&&`, so compose runs only after install
+succeeds. On an `lxc` guest, `make deploy` runs `guest <pve_host> <vmid> --force`
+instead.
 
 On a Debian service guest, `make start`, `make stop`, and `make restart` only
 act on Compose containers inside the guest, never on the Proxmox VM itself.

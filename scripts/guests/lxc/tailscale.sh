@@ -145,7 +145,8 @@ tailscale_prepare_state() {
 # GUEST_PROVISION_SECRETS, the rest to GUEST_PROVISION_ENV.
 #
 # When services includes frigate:VMID, Serve targets that guest's LAN IP from
-# guests/VMID/config.json on the default Frigate port.
+# hosts/<PVE_HOST>/guests/<VMID>/config.json on the same host and default
+# Frigate port.
 #
 # Reads environment:
 # - SERVICES, FRIGATE_VMID, TS_AUTHKEY, TS_EXTRA_ARGS, LAN_CIDR
@@ -161,7 +162,7 @@ tailscale_provision_env() {
 
 	if _tailscale_has_service "${SERVICES}" "frigate"; then
 		local frigate_ip
-		frigate_ip="$(guest_lan_ip "${FRIGATE_VMID}")" || return 1
+		frigate_ip="$(guest_lan_ip "${PVE_HOST}" "${FRIGATE_VMID}")" || return 1
 		frigate_target="${frigate_ip}:${DEFAULT_FRIGATE_PORT}"
 	fi
 

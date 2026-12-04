@@ -34,7 +34,7 @@ setup() {
 }
 
 @test "list_config_paths:: rejects parent traversal" {
-	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/backup-paths.json" <<'EOF'
 {"paths":["/opt/blue-zone/../etc"]}
 EOF
 
@@ -110,7 +110,7 @@ EOF
 }
 
 @test "blue-zone backup:: CLI smoke supports dry-run selected paths" {
-	_run_entry backup 100 --dry-run "${SCRIPT}"
+	_run_entry backup test-pve 100 --dry-run "${SCRIPT}"
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"dry-run"* ]]
 	[[ "${output}" == *"${SCRIPT}"* ]]
@@ -119,7 +119,7 @@ EOF
 @test "blue-zone backup:: dry-run does not create the lab key" {
 	rm -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub"
 
-	_run_entry backup 100 --dry-run "${SCRIPT}"
+	_run_entry backup test-pve 100 --dry-run "${SCRIPT}"
 	[[ "${status}" -eq 0 ]]
 	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" ]]
 }
@@ -129,7 +129,7 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == "paths" ]]
 
-	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/backup-paths.json" <<'EOF'
 {"paths":[],"provider":"opnsense","retention":20,"include_rrd":false}
 EOF
 	run backup_provider
@@ -141,7 +141,7 @@ EOF
 	GUEST_TYPE="opnsense"
 	DRY_RUN="true"
 	export GUEST_TYPE DRY_RUN
-	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/backup-paths.json" <<'EOF'
 {"paths":[],"provider":"opnsense","retention":20,"include_rrd":false}
 EOF
 
@@ -175,14 +175,14 @@ EOF
 	_setup_fake_root
 	TMPDIR="${BATS_TEST_TMPDIR}"
 	export TMPDIR
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/opnsense"
-	cat >"${BLUE_ZONE_HOME}/guests/100/opnsense/secrets.env" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env" <<'EOF'
 OPNSENSE_URL=https://203.0.113.1
 OPNSENSE_API_KEY=key-test
 OPNSENSE_API_SECRET=secret-test
 AGE_RECIPIENT=age1testrecipient
 EOF
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/opnsense/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env"
 	_write_fake_bin curl <<'INNER'
 printf '%s\n' "$@" >"${FAKE_ROOT}/curl-args"
 config=""
@@ -226,14 +226,14 @@ INNER
 }
 
 @test "backup_provider_opnsense:: rejects CHANGEME API credentials" {
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/opnsense"
-	cat >"${BLUE_ZONE_HOME}/guests/100/opnsense/secrets.env" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env" <<'EOF'
 OPNSENSE_URL=https://203.0.113.1
 OPNSENSE_API_KEY=CHANGEME
 OPNSENSE_API_SECRET=secret-test
 AGE_RECIPIENT=age1testrecipient
 EOF
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/opnsense/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env"
 
 	backup_ensure_provider opnsense
 	run backup_provider_opnsense "${BATS_TEST_TMPDIR}/staging"
@@ -243,14 +243,14 @@ EOF
 
 # Write a valid opnsense/secrets.env under the test BLUE_ZONE_HOME.
 _write_opnsense_secrets() {
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100/opnsense"
-	cat >"${BLUE_ZONE_HOME}/guests/100/opnsense/secrets.env" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env" <<'EOF'
 OPNSENSE_URL=https://203.0.113.1
 OPNSENSE_API_KEY=key-test
 OPNSENSE_API_SECRET=secret-test
 AGE_RECIPIENT=age1testrecipient
 EOF
-	chmod 0600 "${BLUE_ZONE_HOME}/guests/100/opnsense/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env"
 
 	return 0
 }
@@ -300,7 +300,7 @@ EOF
 	[[ -z "$(find "${BACKUPS_DIR}" -name 'config.xml')" ]]
 	[[ -z "$(find "${TMPDIR}" -maxdepth 1 -name 'blue-zone-opnsense.*')" ]]
 	diff -q "${BACKUPS_DIR}/run.partial/opnsense/config.xml.age" \
-		"${BLUE_ZONE_HOME}/guests/100/opnsense/config.xml.age"
+		"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/config.xml.age"
 }
 
 @test "backup_provider_opnsense:: removes plaintext when encryption fails" {

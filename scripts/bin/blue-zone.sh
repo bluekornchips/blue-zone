@@ -8,18 +8,19 @@ usage() {
 Usage: $(basename "$0") <command> [args]
 
 Commands:
-  guest <vmid> [destroy|--force] [-r|--dry-run]
-  guest <vmid> start|stop|restart [-r|--dry-run]   LXC only
-  install <vmid> [--forgejo] [--frigate] [--force] [-r|--dry-run]
-  backup <vmid> [-r|--dry-run] [PATH...]
-  compose <vmid> create|destroy|start|stop|restart [service]
-  compose <vmid> logs <service>
+  guest <pve_host> <vmid> [destroy|--force] [-r|--dry-run]
+  guest <pve_host> <vmid> start|stop|restart [-r|--dry-run]   LXC only
+  install <pve_host> <vmid> (--forgejo|--frigate)... [--force] [-r|--dry-run]
+  backup <pve_host> <vmid> [-r|--dry-run] [PATH...]
+  compose <pve_host> <vmid> create|destroy|start|stop|restart [service]
+  compose <pve_host> <vmid> logs <service>
   proxmox setup <pve_host> [-r|--dry-run]
   health
 
-Guest config is read from ~/.config/blue-zone/guests/<vmid>/config.json.
-Proxmox node config is read from ~/.config/blue-zone/proxmox/.
-Copy each examples/guests profile into ~/.config/blue-zone/guests/<vmid> and edit.
+Default guest config path: ~/.config/blue-zone/hosts/<pve_host>/guests/<vmid>/config.json.
+Default Proxmox node config path: ~/.config/blue-zone/hosts/<pve_host>/proxmox/.
+Override the blue-zone root with BLUE_ZONE_HOME. Copy each examples/guests
+profile into that guest path and edit.
 
 Global:
   -h, --help    Show this help
@@ -106,7 +107,7 @@ bootstrap_command() {
 # Parses guest arguments, loads the guest config, and runs the requested mode.
 #
 # Inputs:
-# - $@: guest options, VMID, and mode
+# - $@: guest options, Proxmox host alias, VMID, and mode
 #
 # Returns:
 # - 0 when the mode succeeds or help is shown
@@ -115,6 +116,7 @@ _guest() {
 	bootstrap_command "guest.sh" jq ssh ssh-keygen tee mktemp || return 1
 	DRY_RUN="false"
 	local mode=""
+	local pve_host=""
 	local vmid=""
 
 	while [[ $# -gt 0 ]]; do
@@ -145,7 +147,9 @@ _guest() {
 			return 1
 			;;
 		*)
-			if [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
+			if [[ -z "${pve_host}" ]]; then
+				pve_host="${1}"
+			elif [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
 				vmid="${1}"
 			else
 				echo "_guest:: unknown argument '${1}'" >&2
@@ -156,7 +160,7 @@ _guest() {
 		shift
 	done
 
-	load_guest_config "${vmid}" || return 1
+	load_guest_config "${pve_host}" "${vmid}" || return 1
 
 	case "${mode}" in
 	destroy)
@@ -188,7 +192,7 @@ _guest() {
 # Parses install arguments, loads the guest config, and runs the install.
 #
 # Inputs:
-# - $@: install options, VMID, and services
+# - $@: install options, Proxmox host alias, VMID, and services
 #
 # Returns:
 # - 0 when the install completes or help is shown
@@ -198,6 +202,7 @@ _install() {
 	DRY_RUN="false"
 	FORCE="false"
 	SELECTED_PROGRAMS=()
+	local pve_host=""
 	local vmid=""
 	local service=""
 	while [[ $# -gt 0 ]]; do
@@ -225,7 +230,9 @@ _install() {
 			return 1
 			;;
 		*)
-			if [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
+			if [[ -z "${pve_host}" ]]; then
+				pve_host="${1}"
+			elif [[ -z "${vmid}" && "${1}" =~ ^[0-9]+$ ]]; then
 				vmid="${1}"
 			else
 				echo "_install:: unknown argument '${1}'" >&2
@@ -237,7 +244,7 @@ _install() {
 	done
 
 	export FORCE
-	load_guest_config "${vmid}" || return 1
+	load_guest_config "${pve_host}" "${vmid}" || return 1
 	run_install
 
 	return $?
@@ -246,7 +253,7 @@ _install() {
 # Parses backup arguments, loads the guest config, and runs the backup.
 #
 # Inputs:
-# - $@: backup options, VMID, and paths
+# - $@: backup options, Proxmox host alias, VMID, and paths
 #
 # Returns:
 # - 0 when the backup completes or help is shown
@@ -255,6 +262,7 @@ _backup() {
 	bootstrap_command "backup.sh" jq rsync ssh date mktemp mkdir mv find || return 1
 	DRY_RUN="false"
 	SELECTED_PATHS=()
+	local pve_host=""
 	local vmid=""
 
 	while [[ $# -gt 0 ]]; do
@@ -276,7 +284,9 @@ _backup() {
 			return 1
 			;;
 		*)
-			if [[ -z "${vmid}" ]]; then
+			if [[ -z "${pve_host}" ]]; then
+				pve_host="${1}"
+			elif [[ -z "${vmid}" ]]; then
 				vmid="${1}"
 			else
 				SELECTED_PATHS+=("${1}")
@@ -286,9 +296,9 @@ _backup() {
 		shift
 	done
 
-	load_guest_config "${vmid}" || return 1
+	load_guest_config "${pve_host}" "${vmid}" || return 1
 	if [[ -z "${BACKUPS_DIR:-}" ]]; then
-		BACKUPS_DIR="$(default_backups_dir)" || return 1
+		BACKUPS_DIR="$(default_backups_dir "${pve_host}")" || return 1
 	fi
 	validate_absolute_path "backups directory" "${BACKUPS_DIR}" || return 1
 	export BACKUPS_DIR
@@ -303,24 +313,26 @@ _backup() {
 # Runs one compose action for a guest after checking the arguments.
 #
 # Inputs:
-# - $1: VMID
-# - $2: compose action
-# - $3: optional service name
+# - $1: OpenSSH Host alias for the Proxmox node
+# - $2: VMID
+# - $3: compose action
+# - $4: optional service name
 #
 # Returns:
 # - 0 when the action succeeds
 # - 1 on invalid arguments or failure
 _compose() {
 	bootstrap_command "compose.sh" jq ssh || return 1
-	local vmid="${1:-}"
-	local action="${2:-}"
-	local service="${3:-}"
+	local pve_host="${1:-}"
+	local vmid="${2:-}"
+	local action="${3:-}"
+	local service="${4:-}"
 
-	if [[ $# -gt 3 ]]; then
+	if [[ $# -gt 4 ]]; then
 		echo "_compose:: too many arguments" >&2
 		return 1
 	fi
-	load_guest_config "${vmid}" || return 1
+	load_guest_config "${pve_host}" "${vmid}" || return 1
 	run_compose "${action}" "${service}"
 
 	return $?

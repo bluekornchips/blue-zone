@@ -16,12 +16,12 @@ DNS, firewall, and plugin state come only from encrypted `config.xml`.
 ```bash
 vmid=200
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/guests/${vmid}"
-cp -a examples/guests/opnsense/. "${home}/guests/${vmid}/"
-chmod 600 "${home}/guests/${vmid}/opnsense/secrets.env"
-# Place age-encrypted config at guests/${vmid}/opnsense/config.xml.age
-./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
-./scripts/bin/blue-zone.sh backup "${vmid}" --dry-run
+mkdir -p "${home}/hosts/pve-node/guests/${vmid}"
+cp -a examples/guests/opnsense/. "${home}/hosts/pve-node/guests/${vmid}/"
+chmod 600 "${home}/hosts/pve-node/guests/${vmid}/opnsense/secrets.env"
+# Place age-encrypted config at hosts/pve-node/guests/${vmid}/opnsense/config.xml.age
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}" --dry-run
+./scripts/bin/blue-zone.sh backup pve-node "${vmid}" --dry-run
 ```
 
 Restore decrypts with `AGE_IDENTITY`, or `keys/age.txt` under the blue-zone home

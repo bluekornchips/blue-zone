@@ -51,6 +51,9 @@ service_compose_path() {
 # Inputs:
 # - $1: guest VMID
 #
+# Reads environment:
+# - PVE_HOST: Proxmox Host alias used to resolve the guest directory
+#
 # Outputs:
 # - one service name per line
 #
@@ -62,7 +65,7 @@ guest_staged_install_services() {
 	local found=0
 
 	local guest_root
-	guest_root="$(guest_dir "${vmid}")" || return 1
+	guest_root="$(guest_dir "${PVE_HOST}" "${vmid}")" || return 1
 	local service
 	for service in "${SUPPORTED_INSTALL_SERVICES[@]}"; do
 		if [[ -d "${guest_root}/${service}" ]]; then

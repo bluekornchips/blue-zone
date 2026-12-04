@@ -13,14 +13,14 @@ setup() {
 	_setup
 	_setup_ssh_keys_tmpdir
 	_setup_local_config
-	mkdir -p "${BLUE_ZONE_HOME}/proxmox"
-	cat >"${BLUE_ZONE_HOME}/proxmox/secrets.env" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env" <<'EOF'
 TS_AUTHKEY=tskey-auth-test
 SMTP_USERNAME=proxmox@example.test
 SMTP_PASSWORD=secret-test
 EOF
-	chmod 0600 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
-	cat >"${BLUE_ZONE_HOME}/proxmox/notifications.json" <<'EOF'
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/notifications.json" <<'EOF'
 {
   "smtp": {
     "name": "blue-zone-smtp",
@@ -43,10 +43,10 @@ EOF
 	return 0
 }
 
-@test "proxmox_dir:: lives under blue-zone home" {
-	run proxmox_dir
+@test "proxmox_dir:: lives under hosts/<alias>/proxmox" {
+	run proxmox_dir test-pve
 	[[ "${status}" -eq 0 ]]
-	[[ "${output}" == "${BLUE_ZONE_HOME}/proxmox" ]]
+	[[ "${output}" == "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox" ]]
 }
 
 @test "proxmox_setup:: dry-run does not SSH" {
@@ -56,7 +56,7 @@ EOF
 }
 
 @test "proxmox_setup:: fails without secrets.env" {
-	rm -f "${BLUE_ZONE_HOME}/proxmox/secrets.env"
+	rm -f "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env"
 
 	run proxmox_setup test-pve --dry-run
 	[[ "${status}" -eq 1 ]]
@@ -64,11 +64,11 @@ EOF
 }
 
 @test "proxmox_setup:: fails on placeholder TS_AUTHKEY" {
-	cat >"${BLUE_ZONE_HOME}/proxmox/secrets.env" <<'EOF'
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env" <<'EOF'
 TS_AUTHKEY=CHANGEME
 SMTP_PASSWORD=secret-test
 EOF
-	chmod 0600 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env"
 
 	run proxmox_setup test-pve
 	[[ "${status}" -eq 1 ]]
@@ -76,7 +76,7 @@ EOF
 }
 
 @test "proxmox_setup:: rejects secrets.env that is not mode 0600" {
-	chmod 0644 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
+	chmod 0644 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env"
 
 	run proxmox_setup test-pve --dry-run
 	[[ "${status}" -eq 1 ]]
@@ -114,7 +114,7 @@ EOF
 }
 
 @test "proxmox_setup:: fails without notifications.json" {
-	rm -f "${BLUE_ZONE_HOME}/proxmox/notifications.json"
+	rm -f "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/notifications.json"
 
 	run proxmox_setup test-pve --dry-run
 	[[ "${status}" -eq 1 ]]
@@ -122,10 +122,10 @@ EOF
 }
 
 @test "proxmox_setup:: fails without SMTP_PASSWORD" {
-	cat >"${BLUE_ZONE_HOME}/proxmox/secrets.env" <<'EOF'
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env" <<'EOF'
 TS_AUTHKEY=tskey-auth-test
 EOF
-	chmod 0600 "${BLUE_ZONE_HOME}/proxmox/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/proxmox/secrets.env"
 
 	run proxmox_setup test-pve
 	[[ "${status}" -eq 1 ]]

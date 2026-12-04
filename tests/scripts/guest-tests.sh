@@ -37,7 +37,7 @@ setup() {
 }
 
 _run_guest() {
-	_run_entry guest 100 "$@"
+	_run_entry guest test-pve 100 "$@"
 
 	return 0
 }
@@ -300,7 +300,6 @@ EOF
 {
   "type": "lxc",
   "profile": "tailscale",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "bridge": "vmbr0",
   "ip": "203.0.113.51/24",
@@ -323,8 +322,8 @@ EOF
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"config.xml.age"* ]]
 
-	mkdir -p "${BLUE_ZONE_HOME}/guests/200/opnsense"
-	: >"${BLUE_ZONE_HOME}/guests/200/opnsense/config.xml.age"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/200/opnsense"
+	: >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/200/opnsense/config.xml.age"
 
 	run guest_force_preflight
 	[[ "${status}" -eq 0 ]]

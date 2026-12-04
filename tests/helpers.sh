@@ -67,13 +67,14 @@ _setup_ssh_keys_tmpdir() {
 
 _setup_local_config() {
 	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
-	LOCAL_CONFIG_FILE="${BLUE_ZONE_HOME}/guests/100/config.json"
-	export BLUE_ZONE_HOME LOCAL_CONFIG_FILE
+	TEST_PVE_HOST="test-pve"
+	PVE_HOST="${TEST_PVE_HOST}"
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100"
+	LOCAL_CONFIG_FILE="${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/config.json"
+	export BLUE_ZONE_HOME LOCAL_CONFIG_FILE TEST_PVE_HOST PVE_HOST
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "debian",
-  "pve_host": "test-pve",
   "name": "test-guest",
   "storage": "local-lvm",
   "template": 9000,
@@ -102,8 +103,8 @@ EOF
 }
 
 _setup_backup_targets() {
-	mkdir -p "${BLUE_ZONE_HOME}/guests/100"
-	cat >"${BLUE_ZONE_HOME}/guests/100/backup-paths.json" <<'EOF'
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/backup-paths.json" <<'EOF'
 {
   "paths": [
     "/opt/blue-zone/data/forgejo",

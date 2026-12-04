@@ -9,7 +9,8 @@ The CT root is disposable. Node identity lives on the host bind mount at
 inside the CT.
 
 Set `type` to `lxc` and `profile` to `tailscale` in `config.json`. Put
-`TS_AUTHKEY` in `guests/<vmid>/tailscale/secrets.env`. Enable behavior with
+`TS_AUTHKEY` in `hosts/<pve_host>/guests/<vmid>/tailscale/secrets.env`. Enable
+behavior with
 the `services` object:
 
 ```json
@@ -27,7 +28,7 @@ Frigate UI; omit the key to disable Serve.
   tagged `tag:exit`. Example: `203.0.113.51/24` advertises `203.0.113.0/24`.
 - `frigate: <vmid>` runs Tailscale Serve inside the CT to
   `https+insecure://` plus that Frigate guest's LAN IP on port `8971`.
-  The address comes from `ip` in `guests/<vmid>/config.json`. The tracked
+  The address comes from `ip` in `hosts/<pve_host>/guests/<vmid>/config.json`. The tracked
   Tailscale example tree does not enable this; set it only when you also run a
   Frigate guest.
 
@@ -40,11 +41,11 @@ Then:
 ```bash
 vmid=101
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/guests/${vmid}"
-cp -a examples/guests/tailscale/. "${home}/guests/${vmid}/"
-chmod 600 "${home}/guests/${vmid}/tailscale/secrets.env"
-./scripts/bin/blue-zone.sh guest "${vmid}" --dry-run
-./scripts/bin/blue-zone.sh guest "${vmid}"
+mkdir -p "${home}/hosts/pve-node/guests/${vmid}"
+cp -a examples/guests/tailscale/. "${home}/hosts/pve-node/guests/${vmid}/"
+chmod 600 "${home}/hosts/pve-node/guests/${vmid}/tailscale/secrets.env"
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}" --dry-run
+./scripts/bin/blue-zone.sh guest pve-node "${vmid}"
 ```
 
 Replace documentation addresses with real LAN values. Approve the exit node,
@@ -53,8 +54,8 @@ subnet routes, and the `tag:exit` grant in the Tailscale admin console.
 On a host that already runs Tailscale:
 
 ```bash
-ssh blue-home 'LAN_CIDR=203.0.113.0/24 bash -s' \
-  < scripts/remote/tailscale-exit-node.sh
+scp scripts/remote/tailscale-exit-node.sh blue-home:/tmp/tailscale-exit-node.sh
+ssh blue-home 'LAN_CIDR=203.0.113.0/24 bash /tmp/tailscale-exit-node.sh'
 ```
 
 Paste

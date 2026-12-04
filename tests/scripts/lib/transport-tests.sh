@@ -29,7 +29,7 @@ setup() {
 # - $2: IPv4 address without a prefix
 #
 # Side Effects:
-# - Writes guests/101/config.json under BLUE_ZONE_HOME
+# - Writes hosts/<alias>/guests/101/config.json under BLUE_ZONE_HOME
 #
 # Returns:
 # - 0 when the config is written
@@ -37,11 +37,10 @@ _write_static_guest_config() {
 	local name="$1"
 	local ip="$2"
 
-	mkdir -p "${BLUE_ZONE_HOME}/guests/101"
-	cat >"${BLUE_ZONE_HOME}/guests/101/config.json" <<EOF
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/101"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/101/config.json" <<EOF
 {
   "type": "debian",
-  "pve_host": "test-pve",
   "name": "${name}",
   "ip": "${ip}/24",
   "gateway": "203.0.113.1"

@@ -11,14 +11,19 @@ flowchart TD
   guest -->|guest agent config restore| opnsense[OPNsense router]
   lxc -->|host bind mount| stateBind["/var/lib/blue-zone/guests/vmid/profile"]
 
-  state["~/.config/blue-zone"] --> guestsTree["guests/"]
-  state --> proxmoxTree["proxmox/"]
-  state --> backups["backups/"]
+  state["~/.config/blue-zone"] --> sshTree["ssh shared"]
+  state --> keysTree["keys shared"]
+  state --> hostsTree["hosts/pve_alias/"]
+  hostsTree --> guestsTree["guests/vmid/"]
+  hostsTree --> proxmoxTree["proxmox/"]
+  hostsTree --> backups["backups/"]
 ```
 
-Private guest config lives under `~/.config/blue-zone/guests/<vmid>/`. Proxmox node
-Tailscale and notification config lives under `~/.config/blue-zone/proxmox/`. Backup
-output lives under `~/.config/blue-zone/backups/`. Operator example trees live under
+Private guest config lives under
+`~/.config/blue-zone/hosts/<pve_alias>/guests/<vmid>/`. Proxmox node Tailscale and
+notification config lives under `~/.config/blue-zone/hosts/<pve_alias>/proxmox/`.
+Backup output lives under `~/.config/blue-zone/hosts/<pve_alias>/backups/`. Shared
+lab SSH and age keys stay at the blue-zone root. Operator example trees live under
 `examples/` in the checkout.
 
 Tracked examples under `examples/guests/` are named by profile. Sample
@@ -30,7 +35,7 @@ VMIDs and copy steps live in [docs/guests.md](guests.md).
 dispatches commands.
 
 `scripts/lib/config.sh` owns workstation paths and JSON loading for
-`guests/` and `proxmox/`.
+`hosts/<alias>/guests/` and `hosts/<alias>/proxmox/`.
 
 `scripts/lib/transport.sh` owns SSH and rsync argument construction.
 
@@ -44,11 +49,13 @@ helpers.
 
 `scripts/guest.sh` owns shared guest orchestration. Type hooks live in
 `scripts/guests/{debian,lxc,opnsense}.sh`. Remote provisioners live under
-`scripts/guests/<type>/`. Config pairs with `~/.config/blue-zone/guests/`.
+`scripts/guests/<type>/`. Config pairs with
+`~/.config/blue-zone/hosts/<alias>/guests/`.
 
 `scripts/proxmox.sh` orchestrates node setup. Modules under
 `scripts/lib/proxmox/` and remotes `scripts/remote/proxmox-*.sh` own harden,
-Tailscale, and SMTP notifications. They pair with `~/.config/blue-zone/proxmox/`.
+Tailscale, and SMTP notifications. They pair with
+`~/.config/blue-zone/hosts/<alias>/proxmox/`.
 
 `config/defaults.sh` sources every module under `config/guests/`. Every
 hardcoded operational default is a plain `DEFAULT_*` literal, never
@@ -101,10 +108,13 @@ setup, would otherwise race that install for the dpkg lock.
 ### LXC profiles
 
 LXC profiles share one unprivileged provisioner under `scripts/guests/lxc/`.
-A profile is valid when `scripts/guests/lxc/<profile>.sh` exists. That module
-owns resource defaults, optional config parse, mount target, preflight, device
-attach, bootstrap, and health hooks. Provision bundles only the selected
-profile module plus the shared provision scripts.
+A profile needs `scripts/guests/lxc/<profile>.sh`, a
+`<profile>_resource_defaults` hook, and a name that is not a reserved
+provision basename. That module owns resource defaults, optional config
+parse, mount target, preflight, device attach, bootstrap, and health hooks.
+Provision bundles the selected profile module plus the shared provision
+scripts. Mullvad also bundles the Tailscale module because it composes that
+profile.
 
 The CT root on configured guest storage, examples use `local-lvm`, is disposable.
 Durable state lives only on a host bind mount under
@@ -167,9 +177,11 @@ private. Full router state is restored only from age-encrypted `config.xml`.
 After clone and start, the workstation decrypts config to a mode-0600 temporary
 file, uploads it, and runs `scripts/remote/opnsense-restore.sh` on the node.
 That script attaches a temporary ISO and uses guest-exec to install
-`/conf/config.xml`, then reboots. Temporary plaintext is always removed.
-`--force` requires an existing encrypted backup before destroying the managed
-VMID.
+`/conf/config.xml`, then reboots. On success it removes temporary plaintext
+and detaches the ISO. On guest-exec failure it leaves the ISO attached with
+plaintext `config.xml` for the console importer; detach and remove that ISO
+after recovery. `--force` requires an existing encrypted backup before
+destroying the managed VMID.
 
 Destroy queries config separately from absence handling. It refuses query
 errors, templates, unmarked guests, and name mismatches. LXC destroy also
@@ -208,27 +220,30 @@ key before copying service files. Files use guest-side `mktemp`, `tee`, and
 atomic rename.
 
 After staging a service's tracked `docker-compose.yaml` and config, install
-also walks `~/.config/blue-zone/guests/<vmid>/<service>/` and pushes every file found
-there to the matching path below `/opt/blue-zone/data/<service>/`. This is
-how an operator `secrets.env` or other local secret reaches the guest, without
-ever entering the checkout. A missing local directory is not an error.
+also walks `~/.config/blue-zone/hosts/<pve_alias>/guests/<vmid>/<service>/` and
+pushes every file found there to the matching path below
+`/opt/blue-zone/data/<service>/`. This is how an operator `secrets.env` or other
+local secret reaches the guest, without ever entering the checkout. A missing
+local directory is not an error.
 
 Install covers Forgejo and Frigate only. LM Studio and Tailscale are native LXC
 profiles provisioned by `guest`, not Docker install targets.
 
 The Compose CLI uses the same guest transport and runs each staged service
-with that service's project directory so a guest `secrets.env` beside the
-compose file is loaded. Make targets call this CLI and do not parse private
-config themselves.
+with that service's project directory. Frigate loads a guest `secrets.env`
+beside its compose file through its tracked `env_file` declaration; Forgejo
+does not. Make targets call this CLI and read guest `type` from the
+host-scoped `config.json` only to choose LXC versus Compose routing; the CLI
+loads the rest of private config.
 
 Tailscale stays on its dedicated LXC profile for exit-node and LAN subnet
 routing. The separate Mullvad LXC profile composes Tailscale with an
-operator-generated WireGuard config from an existing Mullvad account. Policy
-routing sends only forwarded exit traffic through Mullvad and leaves
-CT/Tailscale control traffic on the normal gateway. blue-zone does not use
-Tailscale's billed Mullvad add-on. Tailscale is not installed into OPNsense by
-this tool. Host Tailscale from `proxmox setup` is for host identity only, SSH
-and notifications over the tailnet, not LAN routing or service Serve. See
+operator-generated WireGuard config from an existing Mullvad account.
+Routing follows that supplied WireGuard config; blue-zone does not install a
+separate control-plane route. blue-zone does not use Tailscale's billed
+Mullvad add-on. Tailscale is not installed into OPNsense by this tool. Host
+Tailscale from `proxmox setup` is for host identity only, SSH and
+notifications over the tailnet, not LAN routing or service Serve. See
 [docs/guests/mullvad.md](guests/mullvad.md) for the Mullvad runbook.
 
 ## Backups
@@ -236,7 +251,7 @@ and notifications over the tailnet, not LAN routing or service Serve. See
 Backup validates all configured and selected paths before creating state. It
 uses a mode-0700 staging directory below the backup root. A successful atomic
 rename publishes the run with `manifest.json`. Paths come from
-`guests/<vmid>/backup-paths.json`.
+`hosts/<pve_alias>/guests/<vmid>/backup-paths.json`.
 
 Providers:
 
@@ -247,13 +262,13 @@ Providers:
   `/var/lib/syncthing` is listed in the profile example backup paths.
 - `opnsense` downloads `config.xml` through the read-only backup API, validates
   OPNsense XML, encrypts with age, records checksum metadata, copies the
-  encrypted file into `guests/<vmid>/opnsense/` for rebuild. `meta.json` records
-  a `retention` value, 20 by default, for operator policy; blue-zone never prunes
-  older runs. `include_rrd` defaults to false. The
+  encrypted file into `hosts/<pve_alias>/guests/<vmid>/opnsense/` for rebuild.
+  `meta.json` records a `retention` value, 20 by default, for operator policy;
+  blue-zone never prunes older runs. `include_rrd` defaults to false. The
   download is not stripped; backup only warns when RRD tags appear.
 
 ## Release gates
 
-`make lint` runs ShellCheck. `make test` runs Bats. `make e2e` runs
-test, lint, and `blue-zone health` for configured running LXC guests.
-No guest configs means the health step skips.
+Bare `make` and `make ci` run ShellCheck then Bats. `make e2e` adds
+`blue-zone health` for configured running LXC guests. No guest configs
+means the health step skips.

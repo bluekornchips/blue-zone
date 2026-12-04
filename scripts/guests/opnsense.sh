@@ -50,7 +50,7 @@ guest_opnsense_parse_config() {
 # - 1 otherwise
 guest_opnsense_force_preflight() {
 	local encrypted
-	encrypted="$(guest_dir "${GUEST_VMID}")/opnsense/config.xml.age" || return 1
+	encrypted="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")/opnsense/config.xml.age" || return 1
 	if [[ ! -f "${encrypted}" ]]; then
 		echo "guest_opnsense_force_preflight:: --force requires ${encrypted}" >&2
 		echo "guest_opnsense_force_preflight:: run backup first so config.xml.age exists" >&2

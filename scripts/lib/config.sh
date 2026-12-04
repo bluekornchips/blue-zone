@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Workstation paths and guest configuration loading.
-# Private config tree: ~/.config/blue-zone/{proxmox,guests,ssh,backups}
+# Private config tree: ~/.config/blue-zone/{ssh,keys,shodan,hosts/<alias>/{proxmox,guests,backups}}
 #
 
 source "${BASH_SOURCE%/*}/../../config/defaults.sh"
@@ -16,13 +16,15 @@ source "${BASH_SOURCE%/*}/../guests/opnsense.sh"
 # Resolve the workstation blue-zone home directory.
 #
 # Layout:
-#   <home>/ssh/                      lab key, derived config, known_hosts
-#   <home>/backups/<epoch>/          completed backup runs
-#   <home>/proxmox/                  node harden, Tailscale, notifications
-#   <home>/guests/<vmid>/config.json
-#   <home>/guests/<vmid>/backup-paths.json
-#   <home>/guests/<vmid>/<profile>/secrets.env
-#   <home>/guests/<vmid>/opnsense/   API secrets and config.xml.age
+#   <home>/ssh/                                    lab key, derived config, known_hosts
+#   <home>/keys/                                   shared age key
+#   <home>/shodan/secrets.env                      Shodan audit credentials
+#   <home>/hosts/<pve_alias>/proxmox/              node harden, Tailscale, notifications
+#   <home>/hosts/<pve_alias>/backups/<epoch>/      completed backup runs
+#   <home>/hosts/<pve_alias>/guests/<vmid>/config.json
+#   <home>/hosts/<pve_alias>/guests/<vmid>/backup-paths.json
+#   <home>/hosts/<pve_alias>/guests/<vmid>/<profile>/secrets.env
+#   <home>/hosts/<pve_alias>/guests/<vmid>/opnsense/
 #
 # Override with BLUE_ZONE_HOME.
 blue_zone_home() {
@@ -42,30 +44,104 @@ blue_zone_home() {
 	return 0
 }
 
-# Directory for one guest under the workstation tree.
-guest_dir() {
-	local vmid="$1"
+# Directory for one Proxmox node under the workstation tree.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the Proxmox node
+#
+# Outputs:
+# - Host directory on stdout
+#
+# Returns:
+# - 0 when the path is printed
+# - 1 when the alias is invalid or the blue-zone home cannot be resolved
+host_dir() {
+	local pve_host="$1"
 
-	validate_vmid "${vmid}" || return 1
+	validate_ssh_alias "${pve_host}" || return 1
 	local home
 	home="$(blue_zone_home)" || return 1
-	printf '%s/guests/%s' "${home}" "${vmid}"
+	printf '%s/hosts/%s' "${home}" "${pve_host}"
 
 	return 0
 }
 
-# Prints VMIDs that have a guests/<vmid>/config.json, one per line, sorted.
+# Directory for one guest under a Proxmox host tree.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the Proxmox node
+# - $2: VMID
+#
+# Outputs:
+# - Guest directory on stdout
+#
+# Returns:
+# - 0 when the path is printed
+# - 1 when the host or VMID is invalid
+guest_dir() {
+	local pve_host="$1"
+	local vmid="$2"
+
+	validate_vmid "${vmid}" || return 1
+	local dir
+	dir="$(host_dir "${pve_host}")" || return 1
+	printf '%s/guests/%s' "${dir}" "${vmid}"
+
+	return 0
+}
+
+# Prints OpenSSH Host aliases that have a hosts/<alias>/ directory, one per line.
+#
+# Outputs:
+# - Alias lines on stdout, or nothing when the hosts tree is missing or empty
+#
+# Returns:
+# - 0 when the home resolves
+# - 1 when the blue-zone home cannot be resolved
+list_host_aliases() {
+	local home
+	home="$(blue_zone_home)" || return 1
+	local hosts_dir="${home}/hosts"
+	if [[ ! -d "${hosts_dir}" ]]; then
+		return 0
+	fi
+
+	local dir
+	local aliases=()
+	for dir in "${hosts_dir}"/*/; do
+		[[ -d "${dir}" ]] || continue
+		local alias="${dir%/}"
+		alias="${alias##*/}"
+		validate_ssh_alias "${alias}" || continue
+		aliases+=("${alias}")
+	done
+	if [[ "${#aliases[@]}" -eq 0 ]]; then
+		return 0
+	fi
+
+	local sorted
+	sorted="$(printf '%s\n' "${aliases[@]}" | sort)" || return 1
+	printf '%s\n' "${sorted}"
+
+	return 0
+}
+
+# Prints VMIDs that have a hosts/<alias>/guests/<vmid>/config.json, one per line.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the Proxmox node
 #
 # Outputs:
 # - VMID lines on stdout, or nothing when the guests tree is missing or empty
 #
 # Returns:
 # - 0 when the home resolves
-# - 1 when the blue-zone home cannot be resolved
+# - 1 when the host alias or blue-zone home cannot be resolved
 list_guest_config_vmids() {
-	local home
-	home="$(blue_zone_home)" || return 1
-	local guests_dir="${home}/guests"
+	local pve_host="$1"
+	local root
+	root="$(host_dir "${pve_host}")" || return 1
+	local guests_dir="${root}/guests"
 	if [[ ! -d "${guests_dir}" ]]; then
 		return 0
 	fi
@@ -94,7 +170,8 @@ list_guest_config_vmids() {
 # Prints the config.json path for one guest.
 #
 # Inputs:
-# - $1: VMID
+# - $1: OpenSSH Host alias for the Proxmox node
+# - $2: VMID
 #
 # Outputs:
 # - Config path on stdout
@@ -103,26 +180,29 @@ list_guest_config_vmids() {
 # - 0 when the path is printed
 # - 1 when the guest directory cannot be resolved
 guest_config_path() {
-	local vmid="$1"
+	local pve_host="$1"
+	local vmid="$2"
 	local dir
-	dir="$(guest_dir "${vmid}")" || return 1
+	dir="$(guest_dir "${pve_host}" "${vmid}")" || return 1
 	printf '%s/config.json' "${dir}"
 
 	return 0
 }
 
-# Read the LAN IPv4 address from another guest's config.json.
+# Read the LAN IPv4 address from another guest's config.json on the same host.
 #
 # Inputs:
-# - $1: VMID of the guest whose .ip to read
+# - $1: OpenSSH Host alias for the Proxmox node
+# - $2: VMID of the guest whose .ip to read
 #
 # Returns:
 # - 0 and prints the address without a CIDR suffix
 # - 1 when the config is missing or .ip is not a string
 guest_lan_ip() {
-	local vmid="$1"
+	local pve_host="$1"
+	local vmid="$2"
 	local config
-	config="$(guest_config_path "${vmid}")" || return 1
+	config="$(guest_config_path "${pve_host}" "${vmid}")" || return 1
 	if [[ ! -f "${config}" ]]; then
 		echo "guest_lan_ip:: missing ${config}" >&2
 		return 1
@@ -139,49 +219,62 @@ guest_lan_ip() {
 #
 # Returns:
 # - 0 when the path is printed
-# - 1 when GUEST_VMID is missing or the guest directory cannot be resolved
+# - 1 when PVE_HOST or GUEST_VMID is missing or the guest directory cannot be resolved
 backup_config_path() {
+	local pve_host="${PVE_HOST:-}"
 	local vmid="${GUEST_VMID:-}"
+	if [[ -z "${pve_host}" ]]; then
+		echo "backup_config_path:: PVE_HOST is required" >&2
+		return 1
+	fi
 	if [[ -z "${vmid}" ]]; then
 		echo "backup_config_path:: GUEST_VMID is required" >&2
 		return 1
 	fi
 
 	local dir
-	dir="$(guest_dir "${vmid}")" || return 1
+	dir="$(guest_dir "${pve_host}" "${vmid}")" || return 1
 	printf '%s/backup-paths.json' "${dir}"
 
 	return 0
 }
 
-# Prints the Proxmox state directory under the Blue Zone home.
+# Prints the Proxmox state directory for one node under the Blue Zone home.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the Proxmox node
 #
 # Outputs:
 # - Proxmox state directory on stdout
 #
 # Returns:
 # - 0 when the path is printed
-# - 1 when the Blue Zone home cannot be resolved
+# - 1 when the host alias or Blue Zone home cannot be resolved
 proxmox_dir() {
-	local home
-	home="$(blue_zone_home)" || return 1
-	printf '%s/proxmox' "${home}"
+	local pve_host="$1"
+	local dir
+	dir="$(host_dir "${pve_host}")" || return 1
+	printf '%s/proxmox' "${dir}"
 
 	return 0
 }
 
-# Prints the default backups directory under the Blue Zone home.
+# Prints the default backups directory for one node under the Blue Zone home.
+#
+# Inputs:
+# - $1: OpenSSH Host alias for the Proxmox node
 #
 # Outputs:
 # - Backups directory on stdout
 #
 # Returns:
 # - 0 when the path is printed
-# - 1 when the Blue Zone home cannot be resolved
+# - 1 when the host alias or Blue Zone home cannot be resolved
 default_backups_dir() {
-	local home
-	home="$(blue_zone_home)" || return 1
-	printf '%s/backups' "${home}"
+	local pve_host="$1"
+	local dir
+	dir="$(host_dir "${pve_host}")" || return 1
+	printf '%s/backups' "${dir}"
 
 	return 0
 }
@@ -261,23 +354,23 @@ guest_config_type_call() {
 #
 # Inputs:
 # - $1: guest config path
-# - $2: VMID
+# - $2: OpenSSH Host alias for the Proxmox node
+# - $3: VMID
 #
 # Side Effects:
 # - Sets GUEST_TYPE and GUEST_CONFIG_* globals
-# - Checks the SSH config host entries for the Proxmox node and guest name
+# - Checks the SSH config host entry for the Proxmox node
 #
 # Returns:
 # - 0 when the shared fields are valid
 # - 1 on missing or invalid fields
 guest_config_read_common() {
 	local config="$1"
-	local vmid="$2"
+	local pve_host="$2"
+	local vmid="$3"
 
 	local guest_type
 	guest_type="$(jq -er '.type | select(type == "string")' "${config}")" || return 1
-	local pve_host
-	pve_host="$(jq -er '.pve_host | select(type == "string")' "${config}")" || return 1
 	local name
 	name="$(jq -er '.name | select(type == "string")' "${config}")" || return 1
 	local storage
@@ -288,8 +381,8 @@ guest_config_read_common() {
 	local gateway
 	gateway="$(jq -er '(.gateway // "") | select(type == "string")' "${config}")" || return 1
 
-	if [[ -z "${guest_type}" || -z "${pve_host}" || -z "${name}" ]]; then
-		echo "load_guest_config:: type, pve_host, and name are required in ${config}" >&2
+	if [[ -z "${guest_type}" || -z "${name}" ]]; then
+		echo "load_guest_config:: type and name are required in ${config}" >&2
 		return 1
 	fi
 	validate_provisioner_type "${guest_type}" || return 1
@@ -332,7 +425,9 @@ guest_config_read_common() {
 }
 
 # Publish the validated GUEST_CONFIG_* values as the public guest globals.
-# Runs after profile secrets load so profile secrets cannot override these values.
+# Runs after profile secrets load so public exports such as PVE_HOST are
+# overwritten from GUEST_CONFIG_*. Profile secrets may still set
+# GUEST_CONFIG_* keys before this runs.
 #
 # Side Effects:
 # - Sets and exports PVE_HOST, GUEST_*, DATA_DISK, STATIC_IP, GATEWAY, and
@@ -380,36 +475,39 @@ guest_config_export() {
 	return 0
 }
 
-# Load one guest configuration from guests/<vmid>/config.json.
+# Load one guest configuration from hosts/<alias>/guests/<vmid>/config.json.
 #
 # Inputs:
-# - $1: VMID
+# - $1: OpenSSH Host alias for the Proxmox node
+# - $2: VMID
 #
 # Side Effects:
 # - Exports GUEST_* / MEMORY_MB / CORES and type-specific globals
-# - Loads secrets.env and optional profile secrets.env
+# - For lxc guests, loads <profile>/secrets.env when that file exists
 #
 # Returns:
 # - 0 when config is valid
 # - 1 on missing or invalid config
 load_guest_config() {
-	local vmid="${1:-}"
-	if [[ -z "${vmid}" ]]; then
-		echo "load_guest_config:: requires a VMID" >&2
+	local pve_host="${1:-}"
+	local vmid="${2:-}"
+	if [[ -z "${pve_host}" || -z "${vmid}" ]]; then
+		echo "load_guest_config:: requires a Proxmox SSH Host alias and a VMID" >&2
 		return 1
 	fi
 
-	local config
-	config="$(guest_config_path "${vmid}")" || return 1
-
+	validate_ssh_alias "${pve_host}" || return 1
 	validate_vmid "${vmid}" || return 1
+
+	local config
+	config="$(guest_config_path "${pve_host}" "${vmid}")" || return 1
 	if [[ ! -f "${config}" ]]; then
 		echo "load_guest_config:: missing ${config}" >&2
 		echo "load_guest_config:: copy examples/guests/<profile>/config.json to that path and fill it in" >&2
 		return 1
 	fi
 
-	guest_config_read_common "${config}" "${vmid}" || return 1
+	guest_config_read_common "${config}" "${pve_host}" "${vmid}" || return 1
 	guest_config_type_call "${config}" || return 1
 
 	local memory_mb
@@ -422,7 +520,7 @@ load_guest_config() {
 	validate_positive_int "cores" "${cores}" 1 512 || return 1
 
 	if [[ "${GUEST_TYPE}" == "lxc" && -n "${GUEST_CONFIG_LXC_PROFILE}" ]]; then
-		load_secrets_env "$(guest_dir "${vmid}")/${GUEST_CONFIG_LXC_PROFILE}/secrets.env" || return 1
+		load_secrets_env "$(guest_dir "${pve_host}" "${vmid}")/${GUEST_CONFIG_LXC_PROFILE}/secrets.env" || return 1
 	fi
 
 	MEMORY_MB="${memory_mb}"

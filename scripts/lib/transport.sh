@@ -86,7 +86,7 @@ guest_ssh_host_blocks() {
 	local home
 	home="$(blue_zone_home)" || return 1
 	local guest_config
-	for guest_config in "${home}"/guests/*/config.json; do
+	for guest_config in "${home}"/hosts/*/guests/*/config.json; do
 		[[ -f "${guest_config}" ]] || continue
 		local alias
 		alias="$(jq -er '.name | select(type == "string")' "${guest_config}")" || return 1

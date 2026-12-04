@@ -47,14 +47,14 @@ amd64, and Docker Compose on the guest. LXC profiles use unprivileged Debian
 containers with the same OpenSSH floor. OPNsense uses a separate FreeBSD
 lifecycle and does not use the shared lab SSH key.
 
-`pve_host` and `name` must be OpenSSH `Host` aliases, never IP addresses.
-Define the Proxmox alias in `~/.ssh/config` with `HostName` set; it must connect as
-`root` with an SSH key and `BatchMode`. One shared lab key at
-`~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519` is created when missing and
-reused for every Debian VM and LXC guest. That key is hybrid ML-DSA-44 plus
-Ed25519, minted with `ssh-keygen -t mldsa44-ed25519`. Workstation, Proxmox node,
-and guests must accept `ssh-mldsa44-ed25519`. Provision creates the key when
-missing. To mint it by hand before the first guest:
+The Proxmox CLI host argument and each guest `name` must be OpenSSH `Host`
+aliases, never IP addresses. Define the Proxmox alias in `~/.ssh/config` with
+`HostName` set; it must connect as `root` with an SSH key and `BatchMode`. One
+shared lab key at `~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519` is created
+when missing and reused for every Debian VM and LXC guest. That key is hybrid
+ML-DSA-44 plus Ed25519, minted with `ssh-keygen -t mldsa44-ed25519`. Workstation,
+Proxmox node, and guests must accept `ssh-mldsa44-ed25519`. Provision creates the
+key when missing. To mint it by hand before the first guest:
 
 ```bash
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
@@ -81,20 +81,21 @@ The default workstation tree is:
     blue-zone_mldsa44_ed25519.pub
     config
     known_hosts
-  backups/<epoch>/
   keys/
     age.txt
-  proxmox/
-    secrets.env
-    notifications.json
   shodan/
     secrets.env
-  guests/<vmid>/
-    config.json
-    backup-paths.json
-    <service>/secrets.env
-    opnsense/secrets.env
-    opnsense/config.xml.age
+  hosts/<pve_host>/
+    proxmox/
+      secrets.env
+      notifications.json
+    backups/<epoch>/
+    guests/<vmid>/
+      config.json
+      backup-paths.json
+      <service>/secrets.env
+      opnsense/secrets.env
+      opnsense/config.xml.age
 ```
 
 Tracked examples are named by profile under `examples/guests/`. Sample
@@ -102,37 +103,38 @@ VMIDs and copy steps for each profile are in [docs/guests.md](docs/guests.md).
 
 Set `BLUE_ZONE_HOME` to replace `~/.config/blue-zone`. Use an absolute path.
 
-Create config from the public example tree. Copy each profile into the VMID
-directory you use on Proxmox:
+Create config from the public example tree. Copy each profile under the Proxmox
+`Host` alias directory and the VMID you use on that node:
 
 ```bash
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
-mkdir -p "${home}/proxmox" \
-  "${home}/guests/100" \
-  "${home}/guests/101" \
-  "${home}/guests/102" \
-  "${home}/guests/103" \
-  "${home}/guests/200"
-cp -a examples/proxmox/. "${home}/proxmox/"
-cp -a examples/guests/debian/. "${home}/guests/100/"
-cp -a examples/guests/tailscale/. "${home}/guests/101/"
-cp -a examples/guests/lmstudio/. "${home}/guests/102/"
-cp -a examples/guests/syncthing/. "${home}/guests/103/"
-cp -a examples/guests/opnsense/. "${home}/guests/200/"
+pve="pve-node"
+mkdir -p "${home}/hosts/${pve}/proxmox" \
+  "${home}/hosts/${pve}/guests/100" \
+  "${home}/hosts/${pve}/guests/101" \
+  "${home}/hosts/${pve}/guests/102" \
+  "${home}/hosts/${pve}/guests/103" \
+  "${home}/hosts/${pve}/guests/200"
+cp -a examples/proxmox/. "${home}/hosts/${pve}/proxmox/"
+cp -a examples/guests/debian/. "${home}/hosts/${pve}/guests/100/"
+cp -a examples/guests/tailscale/. "${home}/hosts/${pve}/guests/101/"
+cp -a examples/guests/lmstudio/. "${home}/hosts/${pve}/guests/102/"
+cp -a examples/guests/syncthing/. "${home}/hosts/${pve}/guests/103/"
+cp -a examples/guests/opnsense/. "${home}/hosts/${pve}/guests/200/"
 chmod 0600 \
-  "${home}/proxmox/secrets.env" \
-  "${home}/guests/100/frigate/secrets.env" \
-  "${home}/guests/101/tailscale/secrets.env" \
-  "${home}/guests/103/syncthing/secrets.env" \
-  "${home}/guests/200/opnsense/secrets.env"
+  "${home}/hosts/${pve}/proxmox/secrets.env" \
+  "${home}/hosts/${pve}/guests/100/frigate/secrets.env" \
+  "${home}/hosts/${pve}/guests/101/tailscale/secrets.env" \
+  "${home}/hosts/${pve}/guests/103/syncthing/secrets.env" \
+  "${home}/hosts/${pve}/guests/200/opnsense/secrets.env"
 ```
 
-Edit those copies. Set `pve_host` to an OpenSSH `Host` alias that already
-defines `HostName` and `User root` in `~/.ssh/config`. Set `name` to the guest
-SSH alias; when `ip` is set, blue-zone writes that guest `Host` block into the
-derived config. blue-zone logs in to Debian and LXC guests as `root`. Guest `ip`
-and `gateway` may still use documentation addresses such as `203.0.113.10`. Do
-not put operator config in the checkout.
+Edit those copies. The directory name under `hosts/` is the OpenSSH `Host`
+alias and must already define `HostName` and `User root` in `~/.ssh/config`.
+Set `name` to the guest SSH alias; when `ip` is set, blue-zone writes that
+guest `Host` block into the derived config. blue-zone logs in to Debian and LXC
+guests as `root`. Guest `ip` and `gateway` may still use documentation
+addresses such as `203.0.113.10`. Do not put operator config in the checkout.
 
 Managed guests set `onboot=1` so they start with the node. Template 9000 is
 created with 1 GiB RAM, 1 core, and a disk grown by 8 GiB. An existing template
@@ -185,14 +187,14 @@ On the new workstation:
    `~/.config/blue-zone`.
 2. Confirm OpenSSH is 10.6 or newer so it can load
    `blue-zone_mldsa44_ed25519`.
-3. Confirm `~/.ssh/config` defines the `pve_host` alias with `HostName` and
+3. Confirm `~/.ssh/config` defines each Proxmox `Host` alias with `HostName` and
    `User root`. The derived `${BLUE_ZONE_HOME}/ssh/config` already includes
    `~/.ssh/config`, so `~/.ssh/config` needs no Include line.
 4. Run the guest and backup dry runs:
 
 ```bash
-./scripts/bin/blue-zone.sh guest 100 --dry-run
-./scripts/bin/blue-zone.sh backup 100 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 100 --dry-run
+./scripts/bin/blue-zone.sh backup pve-node 100 --dry-run
 ```
 
 ## Commands
@@ -201,39 +203,40 @@ Start with dry runs:
 
 ```bash
 ./scripts/bin/blue-zone.sh proxmox setup pve-node --dry-run
-./scripts/bin/blue-zone.sh guest 100 --dry-run
-./scripts/bin/blue-zone.sh guest 101 --dry-run
-./scripts/bin/blue-zone.sh guest 102 --dry-run
-./scripts/bin/blue-zone.sh guest 103 --dry-run
-./scripts/bin/blue-zone.sh guest 200 --dry-run
-./scripts/bin/blue-zone.sh install 100 --forgejo --frigate --dry-run
-./scripts/bin/blue-zone.sh backup 100 --dry-run
-./scripts/bin/blue-zone.sh backup 200 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 100 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 101 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 102 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 103 --dry-run
+./scripts/bin/blue-zone.sh guest pve-node 200 --dry-run
+./scripts/bin/blue-zone.sh install pve-node 100 --forgejo --frigate --dry-run
+./scripts/bin/blue-zone.sh backup pve-node 100 --dry-run
+./scripts/bin/blue-zone.sh backup pve-node 200 --dry-run
 ```
 
 Run changes:
 
 ```bash
 ./scripts/bin/blue-zone.sh proxmox setup pve-node
-./scripts/bin/blue-zone.sh guest 100
-./scripts/bin/blue-zone.sh install 100 --forgejo --frigate
-./scripts/bin/blue-zone.sh compose 100 create
-./scripts/bin/blue-zone.sh compose 100 logs frigate
-./scripts/bin/blue-zone.sh backup 100
+./scripts/bin/blue-zone.sh guest pve-node 100
+./scripts/bin/blue-zone.sh install pve-node 100 --forgejo --frigate
+./scripts/bin/blue-zone.sh compose pve-node 100 create forgejo
+./scripts/bin/blue-zone.sh compose pve-node 100 create frigate
+./scripts/bin/blue-zone.sh compose pve-node 100 logs frigate
+./scripts/bin/blue-zone.sh backup pve-node 100
 ```
 
 Power an LXC guest on or off without rebuilding it:
 
 ```bash
-./scripts/bin/blue-zone.sh guest 101 start
-./scripts/bin/blue-zone.sh guest 101 stop
-./scripts/bin/blue-zone.sh guest 101 restart
+./scripts/bin/blue-zone.sh guest pve-node 101 start
+./scripts/bin/blue-zone.sh guest pve-node 101 stop
+./scripts/bin/blue-zone.sh guest pve-node 101 restart
 ```
 
 Destroy only the configured guest:
 
 ```bash
-./scripts/bin/blue-zone.sh guest 100 destroy
+./scripts/bin/blue-zone.sh guest pve-node 100 destroy
 ```
 
 Destroy checks the exact configured name, the `blue-zone` tag, and template
@@ -243,13 +246,15 @@ name mismatches, and templates fail closed.
 Guests and templates without the managed tag are never adopted. Audit and
 handle such resources by hand before use.
 
-`--force` runs the same guarded destroy before provisioning. It cannot target
-a second VMID. For OPNsense, `--force` also requires an existing
+Ordinary destroy checks the configured name, the `blue-zone` tag, and
+template status. `--force` skips the name check, still requires the managed
+tag and non-template status, then provisions. It cannot target a second
+VMID. For OPNsense, `--force` also requires an existing
 `opnsense/config.xml.age` before replacement.
 
 ## Proxmox node setup
 
-`proxmox setup <pve_host>` reads `~/.config/blue-zone/proxmox/` and runs:
+`proxmox setup <pve_host>` reads `~/.config/blue-zone/hosts/<pve_host>/proxmox/` and runs:
 
 1. Node harden: chrony, SMART, SSH key-only drop-in, sysctl baseline, daily
    `/etc/pve` config backup, KVM readiness, and host `qemu-guest-agent` when
@@ -259,7 +264,7 @@ a second VMID. For OPNsense, `--force` also requires an existing
    fields in `secrets.env` via `pvesh`.
 
 Put `TS_AUTHKEY`, `SMTP_PASSWORD`, and optional `SMTP_USERNAME` /
-`TS_EXTRA_ARGS` in `proxmox/secrets.env`. Example mailto values use
+`TS_EXTRA_ARGS` in that host's `proxmox/secrets.env`. Example mailto values use
 `alerts@example.test` only; replace them with your addresses.
 
 Harden skips risky auto-lock steps such as firewall or 2FA changes.
@@ -292,14 +297,13 @@ OPNsense, Compose Make targets, and day-to-day `pct` power control is in
 ## Verification
 
 ```bash
-make lint
-make test
+make
 make e2e
 ```
 
-`make lint` runs ShellCheck. `make test` runs Bats. `make e2e` runs
-test, lint, then LXC profile health for running guests that have local
-config. Missing guest configs skip the health step.
+Bare `make` and `make ci` run ShellCheck then Bats. `make e2e` adds
+`blue-zone health` for running LXC guests that have local config.
+Missing guest configs skip the health step.
 
 No command in the test suite contacts a Proxmox node or destroys a VM.
 

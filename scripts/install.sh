@@ -459,7 +459,7 @@ copy_file() {
 	return $?
 }
 
-# Push every local file below <blue-zone home>/guests/<vmid>/<name>/ onto the
+# Push every local file below hosts/<alias>/guests/<vmid>/<name>/ onto the
 # guest at the matching relative path below /opt/blue-zone/data/<name>/.
 # Uses the same journaled publisher as tracked assets so mid-run failure
 # can restore earlier override destinations.
@@ -467,7 +467,7 @@ copy_local_overrides() {
 	local name="$1"
 	local vmid="$2"
 	local guest_root
-	guest_root="$(guest_dir "${vmid}")" || return 1
+	guest_root="$(guest_dir "${PVE_HOST}" "${vmid}")" || return 1
 	local local_dir="${guest_root}/${name}"
 
 	if [[ ! -d "${local_dir}" ]]; then
