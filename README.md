@@ -24,7 +24,7 @@ Workstation:
 
 - Bash 3.2 or newer
 - jq
-- OpenSSH 10.6 or newer, for `ssh-mldsa44-ed25519` identity keys
+- OpenSSH 10.0 or newer, for `ed25519` identity keys with `mlkem768x25519-sha256` PQ KEX
 - rsync
 - find
 - `sha256sum` or `shasum` for install and backup digests
@@ -35,32 +35,32 @@ Workstation:
 Proxmox node:
 
 - Proxmox `qm`, `pct`, and `pvesh`
-- OpenSSH 10.6 or newer, so the node accepts `ssh-mldsa44-ed25519`
+- OpenSSH 10.0 or newer, so the node enforces `mlkem768x25519-sha256` PQ KEX
 - wget
 - libguestfs-tools
 - jq
 - `nvidia-smi` for the LM Studio profile
 - genisoimage or mkisofs for OPNsense config restore
 
-Guest baseline for Debian VM profiles is Debian with OpenSSH 10.6 or newer,
-amd64, and Docker Compose on the guest. LXC profiles use unprivileged Debian
+Guest baseline for Debian VM profiles is Debian 13 with OpenSSH 10.0 or newer,
+amd64, and Docker Compose on the guest. LXC profiles use unprivileged Debian 13
 containers with the same OpenSSH floor. OPNsense uses a separate FreeBSD
 lifecycle and does not use the shared lab SSH key.
 
 The Proxmox CLI host argument and each guest `name` must be OpenSSH `Host`
 aliases, never IP addresses. Define the Proxmox alias in `~/.ssh/config` with
 `HostName` set; it must connect as `root` with an SSH key and `BatchMode`. One
-shared lab key at `~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519` is created
-when missing and reused for every Debian VM and LXC guest. That key is hybrid
-ML-DSA-44 plus Ed25519, minted with `ssh-keygen -t mldsa44-ed25519`. Workstation,
-Proxmox node, and guests must accept `ssh-mldsa44-ed25519`. Provision creates the
-key when missing. To mint it by hand before the first guest:
+shared lab key at `~/.config/blue-zone/ssh/blue-zone_ed25519` is created
+when missing and reused for every Debian VM and LXC guest. That key is an Ed25519 identity key, minted with `ssh-keygen -t ed25519`.
+Workstation, Proxmox node, and guests must enforce post-quantum KEX
+`mlkem768x25519-sha256`. Provision creates the key when missing. To mint it by
+hand before the first guest:
 
 ```bash
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 mkdir -p "${home}/ssh"
 chmod 0700 "${home}/ssh"
-ssh-keygen -t mldsa44-ed25519 -N "" -f "${home}/ssh/blue-zone_mldsa44_ed25519"
+ssh-keygen -t ed25519 -N "" -f "${home}/ssh/blue-zone_ed25519"
 ```
 
 When guest `config.json` sets `ip`, blue-zone writes a `Host` block for `name`
@@ -77,8 +77,8 @@ The default workstation tree is:
 ```text
 ~/.config/blue-zone/
   ssh/
-    blue-zone_mldsa44_ed25519
-    blue-zone_mldsa44_ed25519.pub
+    blue-zone_ed25519
+    blue-zone_ed25519.pub
     config
     known_hosts
   keys/
@@ -137,7 +137,7 @@ guests as `root`. Guest `ip` and `gateway` may still use documentation
 addresses such as `203.0.113.10`. Do not put operator config in the checkout.
 
 Managed guests set `onboot=1` so they start with the node. Template 9000 is
-created with 1 GiB RAM, 1 core, and a disk grown by 8 GiB. An existing template
+created with 1 GiB RAM, 1 core, and a disk grown by 18 GiB. An existing template
 keeps its size. `guest destroy` refuses templates, so remove an existing template
 by hand on the node to recreate it at the current size.
 
@@ -147,7 +147,7 @@ default, and persist only profile state under
 OPNsense stays a rebuildable FreeBSD VM; FreeBSD cannot run in LXC.
 
 Root on Proxmox is key-only after `proxmox setup`. Debian and LXC guests all use
-the same shared lab key at `~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519`.
+the same shared lab key at `~/.config/blue-zone/ssh/blue-zone_ed25519`.
 Provision creates that key when missing and installs its public key into each
 guest. A run that creates a guest, and a destroy, clear that guest's alias and
 HostName from `known_hosts`. For a local lab it is fine to point the Proxmox
@@ -159,7 +159,7 @@ Example `~/.ssh/config` entry for the Proxmox node:
 Host pve-node
   HostName 203.0.113.10
   User root
-  IdentityFile ~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519
+  IdentityFile ~/.config/blue-zone/ssh/blue-zone_ed25519
 ```
 
 `BACKUPS_DIR` can override the backup output directory.
@@ -185,8 +185,8 @@ On the new workstation:
 
 1. Set `BLUE_ZONE_HOME` to the absolute path of the copied tree when it is not
    `~/.config/blue-zone`.
-2. Confirm OpenSSH is 10.6 or newer so it can load
-   `blue-zone_mldsa44_ed25519`.
+2. Confirm OpenSSH is 10.0 or newer so it can load `blue-zone_ed25519`
+   and negotiate `mlkem768x25519-sha256`.
 3. Confirm `~/.ssh/config` defines each Proxmox `Host` alias with `HostName` and
    `User root`. The derived `${BLUE_ZONE_HOME}/ssh/config` already includes
    `~/.ssh/config`, so `~/.ssh/config` needs no Include line.

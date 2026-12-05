@@ -62,10 +62,18 @@ FRIGATE_CAMERA_2_SUB_URL=rtsp://viewer:CHANGEME@cam2.example.test/stream_sub
 ```
 
 Tracked `config.yaml` uses those env vars as-is. No path rewriting.
-go2rtc pulls each stream once over TCP ffmpeg, then Frigate restreams from
-go2rtc for detect, record, and live view. Recordings keep motion segments
-for three days without audio. OpenVINO on CPU tracks people, cats, and dogs
-at 5 FPS on the small substreams only, with contrast motion and score filters.
+go2rtc pulls each Reolink RTSP stream once with `#backchannel=0`, then Frigate
+restreams from go2rtc for detect, record, audio, and live view. Live view
+prefers the substream for the grid and keeps the main stream for HD playback.
+Recordings keep two days of motion history, fourteen days of detections, and
+thirty days of person alerts. Snapshots, audio events, and semantic search
+run on the same guest.
+
+Debian guests use `cpu: host` so AVX2 reaches the guest. Optional
+`pci_device` such as `0000:00:02.0` attaches an Intel UHD 630 with
+`machine: q35` and `hostpci0`. On that path the host binds the iGPU to
+`vfio-pci`, the guest boots `linux-image-amd64` with `firmware-intel-graphics`,
+and Frigate uses OpenVINO on GPU plus `preset-intel-qsv-h264` for decode.
 
 ```bash
 make deploy PVE_HOST=pve-node VMID=100 SERVICE=frigate
@@ -88,10 +96,10 @@ Tracked config keeps `auth.reset_admin_password: false` so later starts keep
 your password. Set it true only to recover a lost password, reinstall, recreate
 the container, read the new password from the log, then set it false again.
 
-OpenVINO on CPU is practical with KVM and low resolution substreams, and it
-is usually faster than the TFLite CPU detector. After live view works, draw
-camera-specific motion masks and zones in the Frigate UI for trees, roads,
-and sky so false detections and unnecessary inference drop further.
+Tracked Frigate assumes `pci_device` and `/dev/dri/renderD128` for OpenVINO
+on GPU plus Intel QSV decode. After live view works, draw camera-specific
+motion masks and zones in the Frigate UI for trees, roads, and sky so false
+detections and unnecessary inference drop further.
 
 ## Tailscale Serve for Frigate
 

@@ -65,7 +65,7 @@ for a in "$@"; do
 	if [[ "${prev}" == "-f" ]]; then
 		mkdir -p "$(dirname "${a}")"
 		: >"${a}"
-		printf 'ssh-mldsa44-ed25519 AAAA mock\n' >"${a}.pub"
+		printf 'ssh-ed25519 AAAA mock\n' >"${a}.pub"
 	fi
 	prev="${a}"
 done
@@ -74,10 +74,10 @@ EOF
 
 write_mock_ssh_keys() {
 	mkdir -p "${SSH_KEYS_DIR}"
-	printf 'mock-private-key\n' >"${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519"
-	chmod 0600 "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519"
-	printf 'ssh-mldsa44-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s=\n' \
-		>"${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub"
+	printf 'mock-private-key\n' >"${SSH_KEYS_DIR}/blue-zone_ed25519"
+	chmod 0600 "${SSH_KEYS_DIR}/blue-zone_ed25519"
+	printf 'ssh-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s=\n' \
+		>"${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
 }
 
 # File-backed qm stub. Needs CONF_DIR.
@@ -94,7 +94,7 @@ config)
 	[[ -f "${cfg}" ]] || { echo "Configuration file does not exist" >&2; exit 1; }
 	cat "${cfg}"
 	;;
-create) printf 'name: blue-zone-debian-12-cloud\n' >"${cfg}" ;;
+create) printf 'name: blue-zone-debian-13-cloud\n' >"${cfg}" ;;
 clone)
 	[[ "${QM_FAIL_CLONE:-}" == "early" ]] && exit 1
 	printf 'name: test-guest\n' >"${CONF_DIR}/${3}.config"

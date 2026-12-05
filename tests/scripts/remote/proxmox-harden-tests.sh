@@ -109,9 +109,10 @@ _source_harden() {
 	ensure_smartd
 	grep -Fq 'PasswordAuthentication no' "${SSH_DROPIN}"
 	grep -Fq 'PermitRootLogin prohibit-password' "${SSH_DROPIN}"
+	grep -Fq 'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512' "${SSH_DROPIN}"
 	grep -Fq 'kernel.kptr_restrict = 1' "${SYSCTL_DROPIN}"
 	grep -Fq 'DEVICESCAN' "${SMARTD_CONF}"
-	_assert_fake_call "systemctl <enable> <--now> <smartd>"
+	_assert_fake_call "systemctl <enable> <--now> <smartmontools>"
 }
 
 @test "proxmox-harden:: ensure_ssh_hardening fails when sshd -t fails" {

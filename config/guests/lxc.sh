@@ -3,7 +3,7 @@
 # Shared LXC guest defaults.
 #
 
-DEFAULT_LXC_OSTEMPLATE=local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst
+DEFAULT_LXC_OSTEMPLATE=local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst
 DEFAULT_LXC_ROOTFS_GB=8
 DEFAULT_LXC_MEMORY_MB=1024
 DEFAULT_LXC_CORES=1

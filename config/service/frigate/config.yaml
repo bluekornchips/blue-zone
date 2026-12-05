@@ -5,35 +5,72 @@ mqtt:
 auth:
   reset_admin_password: false
 
-# One ffmpeg TCP pull per camera stream. Frigate and live view reuse go2rtc.
+# One native RTSP pull per camera stream. Frigate and live view reuse go2rtc.
 go2rtc:
   streams:
     camera_1:
-      - "ffmpeg:{FRIGATE_CAMERA_1_URL}#video=copy#audio=copy"
+      - "{FRIGATE_CAMERA_1_URL}#backchannel=0"
     camera_1_sub:
-      - "ffmpeg:{FRIGATE_CAMERA_1_SUB_URL}#video=copy#audio=copy"
+      - "{FRIGATE_CAMERA_1_SUB_URL}#backchannel=0"
     camera_2:
-      - "ffmpeg:{FRIGATE_CAMERA_2_URL}#video=copy#audio=copy"
+      - "{FRIGATE_CAMERA_2_URL}#backchannel=0"
     camera_2_sub:
-      - "ffmpeg:{FRIGATE_CAMERA_2_SUB_URL}#video=copy#audio=copy"
+      - "{FRIGATE_CAMERA_2_SUB_URL}#backchannel=0"
 
 # Video-only recordings avoid Reolink AAC timestamp glitches.
 ffmpeg:
+  hwaccel_args: preset-intel-qsv-h264
   output_args:
     record: preset-record-generic
 
-# Keep motion segments for three days.
+# Motion for two days. Alerts keep longer clips around tracked people.
 record:
   enabled: true
-  retain:
-    days: 3
-    mode: motion
+  continuous:
+    days: 0
+  motion:
+    days: 2
+  detections:
+    pre_capture: 5
+    post_capture: 5
+    retain:
+      days: 14
+      mode: motion
+  alerts:
+    pre_capture: 5
+    post_capture: 10
+    retain:
+      days: 30
+      mode: motion
+  preview:
+    quality: very_high
 
-# OpenVINO on CPU beats the TFLite CPU detector without extra hardware.
+# Snapshots for the Review UI and shareable stills.
+snapshots:
+  enabled: true
+  bounding_box: true
+  retain:
+    default: 14
+    objects:
+      person: 30
+
+# Person trips alerts. Pets and cars stay in detections.
+review:
+  alerts:
+    labels:
+      - person
+  detections:
+    labels:
+      - person
+      - cat
+      - dog
+      - car
+
+# OpenVINO on the passed-through Intel UHD 630.
 detectors:
   ov:
     type: openvino
-    device: CPU
+    device: GPU
 
 model:
   width: 300
@@ -46,16 +83,23 @@ model:
 detect:
   enabled: true
   fps: 5
+  stationary:
+    interval: 50
+    threshold: 50
 
-# Cut noise from small or low-confidence blobs. Draw masks and zones in the UI.
+# Calibrated for Frigate's 100px motion frame. Draw masks and zones in the UI.
 motion:
+  threshold: 30
+  contour_area: 15
   improve_contrast: true
+  lightning_threshold: 0.8
 
 objects:
   track:
     - person
     - cat
     - dog
+    - car
   filters:
     person:
       min_score: 0.65
@@ -66,6 +110,29 @@ objects:
     dog:
       min_score: 0.6
       threshold: 0.7
+    car:
+      min_score: 0.65
+      threshold: 0.75
+
+# Audio events from the substream AAC track.
+audio:
+  enabled: true
+  min_volume: 500
+  listen:
+    - bark
+    - fire_alarm
+    - glass
+    - speech
+    - yell
+
+# Quantized embeddings for Search.
+semantic_search:
+  enabled: true
+  model: jinav1
+  model_size: small
+
+birdseye:
+  enabled: false
 
 cameras:
   camera_1:
@@ -76,13 +143,25 @@ cameras:
           input_args: preset-rtsp-restream
           roles:
             - detect
+            - audio
         - path: rtsp://127.0.0.1:8554/camera_1
           input_args: preset-rtsp-restream
           roles:
             - record
     detect:
       enabled: true
+      width: 896
+      height: 512
+      fps: 5
+    live:
+      streams:
+        Sub: camera_1_sub
+        Main: camera_1
     record:
+      enabled: true
+    snapshots:
+      enabled: true
+    audio:
       enabled: true
 
   camera_2:
@@ -93,11 +172,25 @@ cameras:
           input_args: preset-rtsp-restream
           roles:
             - detect
+            - audio
         - path: rtsp://127.0.0.1:8554/camera_2
           input_args: preset-rtsp-restream
           roles:
             - record
     detect:
       enabled: true
+      width: 640
+      height: 480
+      fps: 5
+    live:
+      streams:
+        Sub: camera_2_sub
+        Main: camera_2
     record:
       enabled: true
+    snapshots:
+      enabled: true
+    audio:
+      enabled: true
+
+version: 0.18-0

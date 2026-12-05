@@ -128,7 +128,7 @@ setup() {
 }
 
 @test "validate_ostemplate:: accepts storage:vztmpl path" {
-	run validate_ostemplate "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	run validate_ostemplate "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 	[[ "${status}" -eq 0 ]]
 
 	run validate_ostemplate "local:vztmpl/../etc/passwd"

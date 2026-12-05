@@ -5,8 +5,12 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     shm_size: "512mb"
+    environment:
+      LIBVA_DRIVER_NAME: iHD
     env_file:
       - secrets.env
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
     volumes:
       - /opt/blue-zone/data/frigate/config:/config
       - /opt/blue-zone/data/frigate/media:/media/frigate

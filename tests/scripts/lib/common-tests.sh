@@ -497,12 +497,12 @@ EOF
 }
 
 @test "load_guest_config:: does not create the lab key" {
-	rm -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub"
+	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519" "${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
 
 	run load_guest_config test-pve 100
 	[[ "${status}" -eq 0 ]]
-	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" ]]
-	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub" ]]
+	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
+	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_ed25519.pub" ]]
 }
 
 @test "load_secrets_env:: rejects a file that is not mode 0600" {
@@ -541,7 +541,7 @@ EOF
 	_write_fake_bin ssh <<'EOF'
 printf '<%s>\n' "$@"
 EOF
-	local key_path="${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519"
+	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
 
 	run remote_ssh "root" "test-guest" printf '%s' "two words"
 	[[ "${status}" -eq 0 ]]
@@ -554,6 +554,8 @@ EOF
 		ConnectTimeout=10 \
 		-o \
 		StrictHostKeyChecking=accept-new \
+		-o \
+		KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512 \
 		-F \
 		"${BLUE_ZONE_HOME}/ssh/config" \
 		-i \
@@ -570,7 +572,7 @@ EOF
 	_write_fake_bin ssh <<'EOF'
 printf '<%s>\n' "$@"
 EOF
-	local key_path="${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519"
+	local key_path="${SSH_KEYS_DIR}/blue-zone_ed25519"
 
 	run remote_ssh_tty "root" "test-guest" true
 	[[ "${status}" -eq 0 ]]
@@ -584,6 +586,8 @@ EOF
 		ConnectTimeout=10 \
 		-o \
 		StrictHostKeyChecking=accept-new \
+		-o \
+		KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512 \
 		-F \
 		"${BLUE_ZONE_HOME}/ssh/config" \
 		-i \

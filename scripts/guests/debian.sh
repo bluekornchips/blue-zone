@@ -10,6 +10,8 @@ guest_debian_parse_config() {
 	guest_qm_parse_config "${config}" || return 1
 	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_MEMORY_MB}"
 	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_CORES}"
+	GUEST_CONFIG_PCI_DEVICE="$(jq -er '(.pci_device // "") | select(type == "string")' "${config}")" || return 1
+	validate_pci_device "${GUEST_CONFIG_PCI_DEVICE}" || return 1
 
 	return 0
 }
@@ -37,6 +39,8 @@ guest_debian_provision_env() {
 		"PUBKEY_BASE64=${pubkey_b64}"
 		"DATA_DISK=${DATA_DISK:-}"
 		"KVM=${KVM:-${DEFAULT_KVM}}"
+		"CPU_TYPE=${CPU_TYPE:-${DEFAULT_CPU_TYPE}}"
+		"PCI_DEVICE=${PCI_DEVICE:-}"
 	)
 
 	return 0

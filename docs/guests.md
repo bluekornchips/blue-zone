@@ -2,7 +2,7 @@
 
 Operator walkthroughs for managed VMs and LXC containers. Read
 [README.md](../README.md) for requirements, private config layout, the shared
-`mldsa44-ed25519` lab SSH key, and CLI commands. See
+`ed25519` lab SSH key, and CLI commands. See
 [architecture.md](architecture.md) for design and [restore.md](restore.md) for
 backup restore.
 

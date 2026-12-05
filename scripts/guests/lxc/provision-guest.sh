@@ -41,13 +41,15 @@ bootstrap_root_ssh() {
 	chmod 700 "${ssh_dir}" || return 1
 	printf '%s\n' "${pubkey}" >"${auth_keys}" || return 1
 	chmod 600 "${auth_keys}" || return 1
+	# printf avoids heredoc breakage when this function is sent through declare -f
+	# into pct exec bash -c.
 	local sshd_temp
 	sshd_temp="$(mktemp /etc/ssh/sshd_config.d/99-blue-zone.conf.XXXXXX)" || return 1
-	if ! cat >"${sshd_temp}" <<'EOF'
-PermitRootLogin prohibit-password
-PasswordAuthentication no
-EOF
-	then
+	if ! printf '%s\n' \
+		'PermitRootLogin prohibit-password' \
+		'PasswordAuthentication no' \
+		'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512' \
+		>"${sshd_temp}"; then
 		rm -f "${sshd_temp}"
 		return 1
 	fi

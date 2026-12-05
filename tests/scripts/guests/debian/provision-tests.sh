@@ -23,19 +23,21 @@ setup() {
 	SNIPPET_STORAGE="local"
 	WAIT_IP_SECONDS=2
 	WAIT_IP_SLEEP=0
-	MOCK_PUBKEY_LINE='ssh-mldsa44-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
+	MOCK_PUBKEY_LINE='ssh-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
 	PUBKEY_BASE64="$(printf '%s' "${MOCK_PUBKEY_LINE}" | base64 | tr -d '\n')"
 	MEMORY_MB=2048
 	CORES=1
 	KVM=0
+	CPU_TYPE=host
 	DATA_DISK=""
 	DATA_DISK_ALLOW_FILE=""
+	PCI_DEVICE=""
 	STATIC_IP=""
 	GATEWAY=""
 	export IMAGE_DIR SOURCE_IMAGE_FILE IMAGE_FILE IMAGE_URL IMAGE_SHA512
 	export CONF_DIR SNIPPETS_DIR SNIPPET_STORAGE WAIT_IP_SECONDS WAIT_IP_SLEEP
-	export PUBKEY_BASE64 MOCK_PUBKEY_LINE MEMORY_MB CORES KVM DATA_DISK DATA_DISK_ALLOW_FILE
-	export STATIC_IP GATEWAY
+	export PUBKEY_BASE64 MOCK_PUBKEY_LINE MEMORY_MB CORES KVM CPU_TYPE DATA_DISK DATA_DISK_ALLOW_FILE
+	export PCI_DEVICE STATIC_IP GATEWAY
 	mkdir -p "${IMAGE_DIR}" "${CONF_DIR}" "${SNIPPETS_DIR}"
 	_install_provision_bins
 	_install_qm
@@ -45,7 +47,7 @@ setup() {
 
 _write_managed_template() {
 	cat >"${CONF_DIR}/9000.config" <<'EOF'
-name: blue-zone-debian-12-cloud
+name: blue-zone-debian-13-cloud
 template: 1
 tags: blue-zone
 EOF
@@ -60,6 +62,7 @@ tags: blue-zone
 memory: 2048
 cores: 1
 kvm: 0
+cpu: host
 onboot: 1
 ciuser: root
 ipconfig0: ip=dhcp
@@ -81,8 +84,9 @@ write_files:
     content: |
       PermitRootLogin prohibit-password
       PasswordAuthentication no
+      KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
 runcmd:
-  - systemctl enable --now qemu-guest-agent
+  - systemctl start qemu-guest-agent
   - systemctl restart ssh
 EOF
 
@@ -108,8 +112,10 @@ _run_provision() {
 		MEMORY_MB="${MEMORY_MB}" \
 		CORES="${CORES}" \
 		KVM="${KVM}" \
+		CPU_TYPE="${CPU_TYPE}" \
 		DATA_DISK="${DATA_DISK}" \
 		DATA_DISK_ALLOW_FILE="${DATA_DISK_ALLOW_FILE}" \
+		PCI_DEVICE="${PCI_DEVICE}" \
 		STATIC_IP="${STATIC_IP}" \
 		GATEWAY="${GATEWAY}" \
 		QM_QUERY_ERROR_ID="${QM_QUERY_ERROR_ID:-}" \
@@ -141,6 +147,7 @@ _run_provision() {
 	_assert_fake_call "qm <template> <9000>"
 	_assert_fake_call "qm <clone> <9000> <100>"
 	_assert_fake_call "qm <set> <100> <--tags> <blue-zone>"
+	_assert_fake_call "qm <set> <100> <--cpu> <host>"
 	_assert_fake_call "qm <set> <100> <--onboot> <1>"
 	_assert_fake_call "qm <set> <100> <--ipconfig0> <ip=dhcp>"
 	[[ "${output}" == *"GUEST_IP=203.0.113.50"* ]]
@@ -152,6 +159,7 @@ _run_provision() {
 	[[ -f "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml" ]]
 	grep -Fq -- 'PermitRootLogin prohibit-password' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 	grep -Fq -- 'PasswordAuthentication no' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
+	grep -Fq -- 'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 	grep -Fq -- "${MOCK_PUBKEY_LINE}" "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 	grep -Fq -- 'ssh_pwauth: false' "${SNIPPETS_DIR}/blue-zone-vendor-100.yaml"
 
@@ -206,7 +214,7 @@ EOF
 
 @test "provision.sh:: rejects an unmanaged existing template" {
 	cat >"${CONF_DIR}/9000.config" <<'EOF'
-name: blue-zone-debian-12-cloud
+name: blue-zone-debian-13-cloud
 template: 1
 tags: other
 EOF

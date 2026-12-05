@@ -3,7 +3,7 @@
   "profile": "syncthing",
   "name": "syncthing-node",
   "storage": "local-lvm",
-  "ostemplate": "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst",
+  "ostemplate": "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst",
   "memory_mb": 512,
   "cores": 1,
   "rootfs_gb": 4,

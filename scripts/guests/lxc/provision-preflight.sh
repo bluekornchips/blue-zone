@@ -147,9 +147,13 @@ guest_config_matches() {
 	[[ "$(config_value "${GUEST_CONFIG}" cores)" == "${CORES}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" unprivileged)" == "1" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" onboot)" == "1" ]] || return 1
+	[[ "$(config_value "${GUEST_CONFIG}" features)" == "nesting=0" ]] || return 1
 	local net0
 	net0="$(config_value "${GUEST_CONFIG}" net0)"
-	[[ "${net0}" == "$(desired_net)" || "${net0}" == "$(desired_net),"* ]] || return 1
+	# Proxmox reorders net0 keys and injects hwaddr/type after create.
+	[[ "${net0}" == *"bridge=${LXC_BRIDGE}"* ]] || return 1
+	[[ "${net0}" == *"ip=${STATIC_IP}"* ]] || return 1
+	[[ "${net0}" == *"gw=${GATEWAY}"* ]] || return 1
 	local mp0
 	mp0="$(config_value "${GUEST_CONFIG}" mp0)"
 	[[ "${mp0}" == "$(desired_mp0)" || "${mp0}" == "$(desired_mp0),"* ]] || return 1

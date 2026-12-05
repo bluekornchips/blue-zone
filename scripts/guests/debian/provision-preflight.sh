@@ -13,10 +13,12 @@ PUBKEY_BASE64="${PUBKEY_BASE64-}"
 MEMORY_MB="${MEMORY_MB-}"
 CORES="${CORES-}"
 KVM="${KVM-}"
+CPU_TYPE="${CPU_TYPE-}"
 DATA_DISK="${DATA_DISK-}"
 DATA_DISK_ALLOW_FILE="${DATA_DISK_ALLOW_FILE-}"
 DATA_DISK_RESOLVED="${DATA_DISK_RESOLVED-}"
 DATA_DISK_UUID="${DATA_DISK_UUID-}"
+PCI_DEVICE="${PCI_DEVICE-}"
 STATIC_IP="${STATIC_IP-}"
 GATEWAY="${GATEWAY-}"
 GUEST_EXISTS="${GUEST_EXISTS-}"
@@ -176,11 +178,20 @@ users:
       - ${pubkey}
 packages:
   - qemu-guest-agent
+EOF
+	if [[ -n "${PCI_DEVICE}" ]]; then
+		cat <<EOF
+  - linux-image-amd64
+  - firmware-intel-graphics
+EOF
+	fi
+	cat <<EOF
 write_files:
   - path: /etc/ssh/sshd_config.d/99-blue-zone.conf
     content: |
       PermitRootLogin prohibit-password
       PasswordAuthentication no
+      KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
 EOF
 	if [[ -n "${DATA_DISK_UUID}" ]]; then
 		cat <<EOF
@@ -190,7 +201,7 @@ EOF
 	fi
 	cat <<EOF
 runcmd:
-  - systemctl enable --now qemu-guest-agent
+  - systemctl start qemu-guest-agent
   - systemctl restart ssh
 EOF
 	if [[ -n "${DATA_DISK_UUID}" ]]; then
@@ -216,6 +227,7 @@ guest_config_matches() {
 	[[ "$(config_value "${GUEST_CONFIG}" memory)" == "${MEMORY_MB}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" cores)" == "${CORES}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" kvm)" == "${KVM}" ]] || return 1
+	[[ "$(config_value "${GUEST_CONFIG}" cpu)" == "${CPU_TYPE:-host}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" ciuser)" == "${DEFAULT_GUEST_USER}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" ipconfig0)" == "${desired_ip}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" cicustom)" == "${desired_vendor}" ]] || return 1
@@ -232,6 +244,15 @@ guest_config_matches() {
 		current_resolved="$(readlink -f "${current_device}")" || return 1
 		[[ "${current_resolved}" == "${DATA_DISK_RESOLVED}" ]] || return 1
 	elif [[ -n "${scsi2}" ]]; then
+		return 1
+	fi
+
+	local hostpci0
+	hostpci0="$(config_value "${GUEST_CONFIG}" hostpci0)" || return 1
+	if [[ -n "${PCI_DEVICE}" ]]; then
+		[[ "$(config_value "${GUEST_CONFIG}" machine)" == "q35" ]] || return 1
+		[[ "${hostpci0}" == "${PCI_DEVICE},pcie=1" ]] || return 1
+	elif [[ -n "${hostpci0}" ]]; then
 		return 1
 	fi
 

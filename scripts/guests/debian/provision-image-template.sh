@@ -19,6 +19,7 @@ SOURCE_PARTIAL="${SOURCE_PARTIAL-}"
 STORAGE="${STORAGE-}"
 DISK_GB="${DISK_GB-}"
 KVM="${KVM-}"
+CPU_TYPE="${CPU_TYPE-}"
 
 # Check the downloaded image against the pinned SHA-512 before it is published.
 #
@@ -98,6 +99,7 @@ ensure_template() {
 		--name "${TEMPLATE_NAME}" \
 		--memory "${TEMPLATE_MEMORY_MB}" \
 		--cores "${TEMPLATE_CORES}" \
+		--cpu "${CPU_TYPE:-host}" \
 		--net0 virtio,bridge=vmbr0 \
 		--scsihw virtio-scsi-single \
 		--agent enabled=1 \

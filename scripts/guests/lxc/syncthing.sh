@@ -138,10 +138,9 @@ install_syncthing_apt_guest() {
 	mv "${key_temp}" "${keyrings_dir}/syncthing-archive-keyring.gpg" || return 1
 	local list_temp
 	list_temp="$(mktemp "${sources_dir}/syncthing.list.XXXXXX")" || return 1
-	if ! cat >"${list_temp}" <<SRC
-deb [signed-by=${keyrings_dir}/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2
-SRC
-	then
+	# printf avoids heredoc breakage when this function is sent through declare -f.
+	if ! printf 'deb [signed-by=%s/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2\n' \
+		"${keyrings_dir}" >"${list_temp}"; then
 		rm -f "${list_temp}"
 		return 1
 	fi
@@ -179,26 +178,26 @@ write_syncthing_systemd_unit() {
 	mkdir -p "${systemd_dir}" || return 1
 	local unit_temp
 	unit_temp="$(mktemp "${systemd_dir}/syncthing.service.XXXXXX")" || return 1
-	if ! cat >"${unit_temp}" <<EOF
-[Unit]
-Description=Syncthing
-Documentation=https://docs.syncthing.net/
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=syncthing
-Group=syncthing
-ExecStart=/usr/bin/syncthing serve --no-browser --home=${home_dir}
-Restart=on-failure
-SuccessExitStatus=3 4
-RestartForceExitStatus=3 4
-Environment=STNORESTART=1
-
-[Install]
-WantedBy=multi-user.target
-EOF
-	then
+	# printf avoids heredoc breakage when this function is sent through declare -f.
+	if ! printf '%s\n' \
+		'[Unit]' \
+		'Description=Syncthing' \
+		'Documentation=https://docs.syncthing.net/' \
+		'After=network-online.target' \
+		'Wants=network-online.target' \
+		'' \
+		'[Service]' \
+		'User=syncthing' \
+		'Group=syncthing' \
+		"ExecStart=/usr/bin/syncthing serve --no-browser --home=${home_dir}" \
+		'Restart=on-failure' \
+		'SuccessExitStatus=3 4' \
+		'RestartForceExitStatus=3 4' \
+		'Environment=STNORESTART=1' \
+		'' \
+		'[Install]' \
+		'WantedBy=multi-user.target' \
+		>"${unit_temp}"; then
 		rm -f "${unit_temp}"
 		return 1
 	fi
@@ -296,7 +295,11 @@ install_syncthing_guest() {
 	fi
 	mkdir -p "${home_dir}" || return 1
 	configure_syncthing_gui_guest "${home_dir}" || return 1
-	chown -R syncthing:syncthing "${home_dir}" || return 1
+	# Bind-mounted host dirs lost+found and .bootstrap are not chownable in an
+	# unprivileged CT; own only Syncthing's files.
+	chown syncthing:syncthing "${home_dir}" || return 1
+	find "${home_dir}" -mindepth 1 \( -name lost+found -o -name .bootstrap \) -prune -o \
+		-exec chown -R syncthing:syncthing {} + || return 1
 	write_syncthing_systemd_unit "${home_dir}" "${systemd_dir}" || return 1
 	systemctl daemon-reload || return 1
 	systemctl enable --now syncthing.service || return 1

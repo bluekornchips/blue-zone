@@ -6,6 +6,7 @@
   "memory_mb": 2048,
   "cores": 1,
   "data_disk": "",
+  "pci_device": "",
   "ip": "",
   "gateway": ""
 }

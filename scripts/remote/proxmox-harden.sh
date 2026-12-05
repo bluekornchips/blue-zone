@@ -105,6 +105,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 X11Forwarding no
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
 EOF
 
 	if command -v sshd >/dev/null 2>&1; then
@@ -156,10 +157,10 @@ EOF
 #
 # Side Effects:
 # - Writes SMARTD_CONF when it is missing or has no DEVICESCAN line
-# - Enables smartd
+# - Enables smartmontools
 #
 # Returns:
-# - 0 when smartd is enabled
+# - 0 when smartmontools is enabled
 # - 1 on failure
 ensure_smartd() {
 	if ! command -v smartd >/dev/null 2>&1; then
@@ -175,8 +176,8 @@ DEVICESCAN -a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)
 EOF
 	fi
 
-	systemctl enable --now smartd || return 1
-	echo "proxmox-harden:: smartd enabled"
+	systemctl enable --now smartmontools || return 1
+	echo "proxmox-harden:: smartmontools enabled"
 	return 0
 }
 

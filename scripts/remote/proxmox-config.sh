@@ -417,7 +417,7 @@ preflight_load_template() {
 # - $1: VMID
 #
 # Reads environment:
-# - NAME, MEMORY_MB, CORES, KVM
+# - NAME, MEMORY_MB, CORES, KVM, CPU_TYPE
 #
 # Returns:
 # - 0 when all qm set calls succeed
@@ -429,6 +429,7 @@ qm_apply_base_settings() {
 	qm set "${vmid}" --name "${NAME}" || return 1
 	qm set "${vmid}" --memory "${MEMORY_MB}" || return 1
 	qm set "${vmid}" --cores "${CORES}" || return 1
+	qm set "${vmid}" --cpu "${CPU_TYPE:-host}" || return 1
 	qm set "${vmid}" --agent enabled=1 || return 1
 	qm set "${vmid}" --onboot 1 || return 1
 	qm set "${vmid}" --kvm "${KVM}" || return 1

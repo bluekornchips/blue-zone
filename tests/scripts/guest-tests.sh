@@ -335,7 +335,7 @@ EOF
 	LXC_PROFILE="lmstudio"
 	LXC_BRIDGE="vmbr0"
 	LXC_STATE_PATH="/var/lib/blue-zone/guests/102/lmstudio"
-	LXC_OSTEMPLATE="local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	LXC_OSTEMPLATE="local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 	LXC_ROOTFS_GB="8"
 	export DRY_RUN GUEST_TYPE LXC_PROFILE LXC_BRIDGE LXC_STATE_PATH
 	export LXC_OSTEMPLATE LXC_ROOTFS_GB
@@ -352,7 +352,7 @@ EOF
 	LXC_PROFILE="syncthing"
 	LXC_BRIDGE="vmbr0"
 	LXC_STATE_PATH="/var/lib/blue-zone/guests/103/syncthing"
-	LXC_OSTEMPLATE="local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	LXC_OSTEMPLATE="local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 	LXC_ROOTFS_GB="4"
 	export DRY_RUN GUEST_TYPE LXC_PROFILE LXC_BRIDGE LXC_STATE_PATH
 	export LXC_OSTEMPLATE LXC_ROOTFS_GB

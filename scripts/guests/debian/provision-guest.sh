@@ -11,10 +11,12 @@ GUEST_EXISTS="${GUEST_EXISTS-}"
 MEMORY_MB="${MEMORY_MB-}"
 CORES="${CORES-}"
 KVM="${KVM-}"
+CPU_TYPE="${CPU_TYPE-}"
 PUBKEY_BASE64="${PUBKEY_BASE64-}"
 STATIC_IP="${STATIC_IP-}"
 GATEWAY="${GATEWAY-}"
 DATA_DISK="${DATA_DISK-}"
+PCI_DEVICE="${PCI_DEVICE-}"
 SNIPPETS_DIR="${SNIPPETS_DIR-}"
 SNIPPET_NAME="${SNIPPET_NAME-}"
 SNIPPET_STORAGE="${SNIPPET_STORAGE-}"
@@ -88,6 +90,10 @@ ensure_guest() {
 	qm set "${VMID}" --cicustom "vendor=${SNIPPET_STORAGE}:snippets/${SNIPPET_NAME}" || return 1
 	if [[ -n "${DATA_DISK}" ]]; then
 		qm set "${VMID}" --scsi2 "${DATA_DISK},backup=0" || return 1
+	fi
+	if [[ -n "${PCI_DEVICE}" ]]; then
+		qm set "${VMID}" --machine q35 || return 1
+		qm set "${VMID}" --hostpci0 "${PCI_DEVICE},pcie=1" || return 1
 	fi
 	qm start "${VMID}" || return 1
 

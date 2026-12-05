@@ -266,6 +266,28 @@ validate_data_disk_path() {
 	return 0
 }
 
+# Checks that an optional PCI BDF is empty or matches 0000:00:02.0 form.
+#
+# Inputs:
+# - $1: PCI device address to check
+#
+# Returns:
+# - 0 when the value is empty or a valid BDF
+# - 1 otherwise
+validate_pci_device() {
+	local device="$1"
+
+	if [[ -z "${device}" ]]; then
+		return 0
+	fi
+	if [[ ! "${device}" =~ ^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]$ ]]; then
+		echo "validate_pci_device:: pci_device must look like 0000:00:02.0" >&2
+		return 1
+	fi
+
+	return 0
+}
+
 # Checks that a labeled backup path is absolute and uses only safe path characters.
 #
 # Inputs:

@@ -19,7 +19,7 @@ setup() {
 	HOST_DEV_ROOT="${FAKE_ROOT}/hostdev"
 	STATE_ROOT="${FAKE_ROOT}/var/lib/blue-zone/guests"
 	mkdir -p "${CONF_DIR}" "${HOST_DEV_ROOT}/dev/net" "${STATE_ROOT}"
-	MOCK_PUBKEY_LINE='ssh-mldsa44-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
+	MOCK_PUBKEY_LINE='ssh-ed25519 AAAAC3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAIG1vY2stZ3Vlc3Qta2V5IG1vY2s='
 	PUBKEY_BASE64="$(printf '%s' "${MOCK_PUBKEY_LINE}" | base64 | tr -d '\n')"
 	MEMORY_MB=512
 	CORES=1
@@ -27,7 +27,7 @@ setup() {
 	GATEWAY="203.0.113.1"
 	LXC_PROFILE="tailscale"
 	LXC_BRIDGE="vmbr0"
-	LXC_OSTEMPLATE="local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+	LXC_OSTEMPLATE="local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 	LXC_STATE_PATH="${STATE_ROOT}/101/tailscale"
 	LXC_ROOTFS_GB=4
 	LXC_STATE_ROOT="${STATE_ROOT}"
@@ -77,6 +77,7 @@ create)
 	memory="512"
 	cores="1"
 	net0=""
+	features=""
 	prev=""
 	for a in "$@"; do
 		case "${prev}" in
@@ -84,6 +85,7 @@ create)
 		--memory) memory="${a}" ;;
 		--cores) cores="${a}" ;;
 		--net0) net0="${a}" ;;
+		--features) features="${a}" ;;
 		esac
 		prev="${a}"
 	done
@@ -94,6 +96,7 @@ create)
 		printf 'unprivileged: 1\n'
 		printf 'onboot: 1\n'
 		printf 'create_umask: %s\n' "$(umask)"
+		[[ -n "${features}" ]] && printf 'features: %s\n' "${features}"
 		[[ -n "${net0}" ]] && printf 'net0: %s\n' "${net0}"
 	} >"${cfg}"
 	;;
@@ -131,6 +134,7 @@ memory: ${MEMORY_MB}
 cores: ${CORES}
 unprivileged: 1
 onboot: 1
+features: nesting=0
 net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
 mp0: ${LXC_STATE_PATH},mp=/var/lib/tailscale
 EOF
@@ -207,6 +211,7 @@ _run_provision() {
 	_assert_fake_call "pct <set> <101> <--dev0> </dev/net/tun>"
 	grep -Fq -- "mp0: ${LXC_STATE_PATH},mp=/var/lib/tailscale" "${CONF_DIR}/101.config"
 	grep -Fq -- "unprivileged: 1" "${CONF_DIR}/101.config"
+	grep -Fq -- "features: nesting=0" "${CONF_DIR}/101.config"
 	grep -Fq -- "create_umask: 0022" "${CONF_DIR}/101.config"
 	[[ -d "${LXC_STATE_PATH}" ]]
 	_assert_fake_call "chown <--no-dereference> <100000:100000> <${LXC_STATE_PATH}>"
@@ -435,6 +440,7 @@ memory: ${MEMORY_MB}
 cores: ${CORES}
 unprivileged: 1
 onboot: 1
+features: nesting=0
 net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
 mp0: ${LXC_STATE_PATH},mp=/root/.lmstudio
 dev0: /dev/nvidia0
@@ -464,6 +470,7 @@ memory: ${MEMORY_MB}
 cores: ${CORES}
 unprivileged: 1
 onboot: 1
+features: nesting=0
 net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
 mp0: ${LXC_STATE_PATH},mp=/root/.lmstudio
 dev0: /dev/nvidiactl
@@ -580,6 +587,7 @@ memory: ${MEMORY_MB}
 cores: ${CORES}
 unprivileged: 1
 onboot: 1
+features: nesting=0
 net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
 mp0: ${LXC_STATE_PATH},mp=/var/lib/syncthing
 EOF

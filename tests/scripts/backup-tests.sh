@@ -117,11 +117,11 @@ EOF
 }
 
 @test "blue-zone backup:: dry-run does not create the lab key" {
-	rm -f "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519.pub"
+	rm -f "${SSH_KEYS_DIR}/blue-zone_ed25519" "${SSH_KEYS_DIR}/blue-zone_ed25519.pub"
 
 	_run_entry backup test-pve 100 --dry-run "${SCRIPT}"
 	[[ "${status}" -eq 0 ]]
-	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_mldsa44_ed25519" ]]
+	[[ ! -e "${SSH_KEYS_DIR}/blue-zone_ed25519" ]]
 }
 
 @test "backup_provider:: defaults to paths and reads opnsense" {

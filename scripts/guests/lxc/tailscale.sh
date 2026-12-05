@@ -248,10 +248,9 @@ install_tailscale_apt_guest() {
 	mv "${key_temp}" "${APT_KEYRINGS_DIR}/tailscale-archive-keyring.gpg" || return 1
 	local list_temp
 	list_temp="$(mktemp "${APT_SOURCES_DIR}/tailscale.list.XXXXXX")" || return 1
-	if ! cat >"${list_temp}" <<SRC
-deb [signed-by=${APT_KEYRINGS_DIR}/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian ${VERSION_CODENAME} main
-SRC
-	then
+	# printf avoids heredoc breakage when this function is sent through declare -f.
+	if ! printf 'deb [signed-by=%s/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian %s main\n' \
+		"${APT_KEYRINGS_DIR}" "${VERSION_CODENAME}" >"${list_temp}"; then
 		rm -f "${list_temp}"
 		return 1
 	fi
@@ -266,11 +265,10 @@ SRC
 	mkdir -p /var/lib/tailscale /etc/sysctl.d || return 1
 	local sysctl_temp
 	sysctl_temp="$(mktemp /etc/sysctl.d/99-blue-zone-tailscale.conf.XXXXXX)" || return 1
-	if ! cat >"${sysctl_temp}" <<EOF
-net.ipv4.ip_forward=1
-net.ipv6.conf.all.forwarding=1
-EOF
-	then
+	if ! printf '%s\n' \
+		'net.ipv4.ip_forward=1' \
+		'net.ipv6.conf.all.forwarding=1' \
+		>"${sysctl_temp}"; then
 		rm -f "${sysctl_temp}"
 		return 1
 	fi

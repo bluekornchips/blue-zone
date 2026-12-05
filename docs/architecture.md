@@ -144,10 +144,10 @@ recorded under `.bootstrap`, so a run that stopped midway resumes. Use `--force`
 to rebuild the disposable root and re-bootstrap.
 Create always installs one shared workstation public key into every Debian VM
 and LXC guest. That single private key lives at
-`~/.config/blue-zone/ssh/blue-zone_mldsa44_ed25519` and is reused across all
-guests. It is a hybrid ML-DSA-44 plus Ed25519 identity key. Provision mints it
-with `ssh-keygen -t mldsa44-ed25519` when missing. Workstation, Proxmox node,
-and guest OpenSSH must be 10.6 or newer so they accept `ssh-mldsa44-ed25519`.
+`~/.config/blue-zone/ssh/blue-zone_ed25519` and is reused across all
+guests. It is an Ed25519 identity key. Provision mints it with
+`ssh-keygen -t ed25519` when missing. Workstation, Proxmox node, and guest
+OpenSSH must be 10.0 or newer so they negotiate `mlkem768x25519-sha256`.
 Debian install uses cloud-init and `qm set --sshkeys`. When guest `config.json`
 includes `ip`, blue-zone writes a `Host` block for `name` into the derived
 config, `${BLUE_ZONE_HOME}/ssh/config`, with `IdentityFile` set to that shared

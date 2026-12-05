@@ -15,7 +15,7 @@ setup() {
 	APT_SOURCES_DIR="${FAKE_ROOT}/etc/apt/sources.list.d"
 	OS_RELEASE_FILE="${FAKE_ROOT}/etc/os-release"
 	mkdir -p "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}"
-	printf 'VERSION_CODENAME=bookworm\n' >"${OS_RELEASE_FILE}"
+	printf 'VERSION_CODENAME=trixie\n' >"${OS_RELEASE_FILE}"
 	_install_docker_commands
 
 	return 0

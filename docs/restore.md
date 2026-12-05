@@ -73,7 +73,7 @@ Do not restore from a run with a missing or invalid manifest.
 guest="$(jq -er '.guest' "${backup_run}/manifest.json")"
 home="${BLUE_ZONE_HOME:-${HOME}/.config/blue-zone}"
 ssh_config="${home}/ssh/config"
-identity="${home}/ssh/blue-zone_mldsa44_ed25519"
+identity="${home}/ssh/blue-zone_ed25519"
 source_dir="${backup_run}/remote/${guest}/opt/blue-zone/data/forgejo/"
 rsync -an --delete -e "ssh -F ${ssh_config} -i ${identity} -o BatchMode=yes -l root" \
   "${source_dir}" \

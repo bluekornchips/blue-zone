@@ -33,7 +33,7 @@ blue_zone_ssh_keys_home() {
 ssh_key_path() {
 	local keys_dir
 	keys_dir="$(blue_zone_ssh_keys_home)" || return 1
-	printf '%s/blue-zone_mldsa44_ed25519' "${keys_dir}"
+	printf '%s/blue-zone_ed25519' "${keys_dir}"
 
 	return 0
 }
@@ -76,7 +76,7 @@ ssh_known_hosts_path() {
 # - $1: absolute path to the shared lab private key
 #
 # Outputs:
-# - Host blocks on stdout, each with HostName, User root, and IdentityFile
+# - Host blocks on stdout, each with HostName, User root, IdentityFile, and PQ KEX
 #
 # Returns:
 # - 0 when every guest config parses and validates
@@ -97,7 +97,8 @@ guest_ssh_host_blocks() {
 		local ipv4="${cidr%%/*}"
 		validate_ssh_alias "${alias}" || return 1
 		validate_ipv4 "${ipv4}" || return 1
-		printf 'Host %s\n  HostName %s\n  User root\n  IdentityFile "%s"\n\n' "${alias}" "${ipv4}" "${key_path}"
+		printf 'Host %s\n  HostName %s\n  User root\n  IdentityFile "%s"\n  KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512\n\n' \
+			"${alias}" "${ipv4}" "${key_path}"
 	done
 
 	return 0
@@ -153,7 +154,7 @@ write_ssh_config() {
 # Set SSH_ARGS, the option list that guest and PVE SSH calls share.
 #
 # Side Effects:
-# - Sets global SSH_ARGS to BatchMode, ConnectTimeout, accept-new, and -F
+# - Sets global SSH_ARGS to BatchMode, ConnectTimeout, accept-new, PQ KEX, and -F
 # - Writes the derived SSH config through write_ssh_config
 #
 # Returns:
@@ -167,6 +168,7 @@ build_ssh_args() {
 		-o BatchMode=yes
 		-o ConnectTimeout=10
 		-o StrictHostKeyChecking=accept-new
+		-o "KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512"
 		-F "${config_path}"
 	)
 
@@ -264,7 +266,7 @@ base64_encode_file() {
 	return 0
 }
 
-# Create the shared lab mldsa44-ed25519 key when missing and derive a missing .pub from it.
+# Create the shared lab ed25519 key when missing and derive a missing .pub from it.
 #
 # Side Effects:
 # - May run ssh-keygen under blue_zone_ssh_keys_home
@@ -281,7 +283,7 @@ ensure_ssh_key() {
 	if [[ ! -f "${key_path}" ]]; then
 		mkdir -p "${key_path%/*}" || return 1
 		chmod 0700 "${key_path%/*}" || return 1
-		if ! ssh-keygen -t mldsa44-ed25519 -N "" -f "${key_path}" >/dev/null; then
+		if ! ssh-keygen -t ed25519 -N "" -f "${key_path}" >/dev/null; then
 			echo "ensure_ssh_key:: failed to create ${key_path}" >&2
 			return 1
 		fi
