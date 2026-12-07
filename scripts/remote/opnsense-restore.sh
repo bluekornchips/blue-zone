@@ -1,39 +1,15 @@
 #!/usr/bin/env bash
 #
 # Restore OPNsense config.xml into a running guest.
-# Builds a temporary ISO with /conf/config.xml, attaches it, then uses
-# qemu-guest-agent to copy the file into place and reboot.
+# Streams the file through qm guest exec --pass-stdin, then reboots.
 #
 
 VMID="${1:-}"
 CONFIG_FILE="${CONFIG_FILE:-${2:-}}"
-IMAGE_DIR="${IMAGE_DIR:-/var/lib/vz/template/iso}"
-ISO_STORAGE="${ISO_STORAGE:-local}"
 WAIT_AGENT_SECONDS="${WAIT_AGENT_SECONDS:-600}"
 WAIT_AGENT_SLEEP="${WAIT_AGENT_SLEEP:-5}"
-RESTORE_WORK=""
-RESTORE_ISO=""
-
-# Removes the restore work directory when it is set.
-#
-# Side Effects:
-# - Deletes RESTORE_WORK when it is set
-#
-# Returns:
-# - 0 always
-cleanup_restore_temps() {
-	if [[ -n "${RESTORE_WORK}" ]]; then
-		rm -rf "${RESTORE_WORK}"
-	fi
-	if [[ -n "${RESTORE_ISO}" ]]; then
-		rm -f "${RESTORE_ISO}"
-	fi
-	if [[ -n "${VMID}" ]]; then
-		qm set "${VMID}" --delete ide3 >/dev/null 2>&1 || true
-	fi
-
-	return 0
-}
+# qm guest exec --pass-stdin accepts at most 1 MiB.
+MAX_CONFIG_BYTES=1048576
 
 # Waits up to WAIT_AGENT_SECONDS for the guest agent to answer a ping.
 #
@@ -52,6 +28,31 @@ wait_guest_agent() {
 	return 1
 }
 
+# Runs a guest command with stdin from CONFIG_FILE and requires exitcode 0.
+#
+# Inputs:
+# - $@: argv after qm guest exec <vmid>
+#
+# Returns:
+# - 0 when the guest process exits 0
+# - 1 when qm fails or the guest exitcode is non-zero
+guest_exec_ok() {
+	local exec_output=""
+	local status=0
+
+	exec_output="$(qm guest exec "${VMID}" "$@" <"${CONFIG_FILE}")" || status=$?
+	if [[ "${status}" -ne 0 ]]; then
+		printf '%s\n' "${exec_output}" >&2
+		return 1
+	fi
+	if ! jq -er '.exited == 1 and .exitcode == 0' <<<"${exec_output}" >/dev/null; then
+		printf '%s\n' "${exec_output}" >&2
+		return 1
+	fi
+
+	return 0
+}
+
 main() {
 	if [[ -z "${VMID}" || -z "${CONFIG_FILE}" || ! -f "${CONFIG_FILE}" ]]; then
 		echo "main:: VMID and CONFIG_FILE are required" >&2
@@ -61,8 +62,15 @@ main() {
 		echo "main:: CONFIG_FILE is not OPNsense XML" >&2
 		return 1
 	fi
-	if ! command -v genisoimage >/dev/null 2>&1 && ! command -v mkisofs >/dev/null 2>&1; then
-		echo "main:: genisoimage or mkisofs is required" >&2
+	if ! command -v jq >/dev/null 2>&1; then
+		echo "main:: jq is required" >&2
+		return 1
+	fi
+
+	local size
+	size="$(wc -c <"${CONFIG_FILE}" | tr -d '[:space:]')" || return 1
+	if [[ ! "${size}" =~ ^[0-9]+$ ]] || ((size > MAX_CONFIG_BYTES)); then
+		echo "main:: CONFIG_FILE must be at most ${MAX_CONFIG_BYTES} bytes" >&2
 		return 1
 	fi
 
@@ -72,46 +80,12 @@ main() {
 		return 1
 	fi
 
-	RESTORE_WORK="$(mktemp -d "${TMPDIR:-/tmp}/blue-zone-opnsense-iso.XXXXXX")" || return 1
-	local iso_name="blue-zone-opnsense-${VMID}-config.iso"
-	RESTORE_ISO="${IMAGE_DIR}/${iso_name}"
-	trap cleanup_restore_temps EXIT
-
-	mkdir -p "${RESTORE_WORK}/conf" || return 1
-	cp "${CONFIG_FILE}" "${RESTORE_WORK}/conf/config.xml" || return 1
-	mkdir -p "${IMAGE_DIR}" || return 1
-	if command -v genisoimage >/dev/null 2>&1; then
-		genisoimage -quiet -o "${RESTORE_ISO}" -V OPNCONF -r -J "${RESTORE_WORK}" || return 1
-	else
-		mkisofs -quiet -o "${RESTORE_ISO}" -V OPNCONF -r -J "${RESTORE_WORK}" || return 1
-	fi
-
-	echo "main:: attach config ISO"
-	qm set "${VMID}" --ide3 "${ISO_STORAGE}:iso/${iso_name},media=cdrom" || return 1
-
-	# FreeBSD guests usually see the second CD as cd1.
-	if ! qm guest exec "${VMID}" -- /bin/sh -c \
-		'mkdir -p /conf /mnt/opnconf && \
-		(mount_cd9660 /dev/cd1 /mnt/opnconf || mount -t cd9660 /dev/cd1 /mnt/opnconf) && \
-		cp /mnt/opnconf/conf/config.xml /conf/config.xml.tmp && \
-		mv /conf/config.xml.tmp /conf/config.xml && \
-		umount /mnt/opnconf'; then
+	echo "main:: install /conf/config.xml via guest agent"
+	if ! guest_exec_ok --pass-stdin 1 -- /bin/sh -c \
+		'umask 077 && mkdir -p /conf && cat >/conf/config.xml.tmp && mv /conf/config.xml.tmp /conf/config.xml'; then
 		echo "main:: guest-exec copy failed" >&2
-		echo "main:: leave the ISO attached and use the console importer" >&2
-		rm -rf "${RESTORE_WORK}"
-		RESTORE_WORK=""
-		# Keep RESTORE_ISO on disk and ide3 attached for the console importer.
-		RESTORE_ISO=""
-		trap - EXIT
 		return 1
 	fi
-
-	qm set "${VMID}" --delete ide3 || true
-	rm -f "${RESTORE_ISO}"
-	RESTORE_ISO=""
-	trap - EXIT
-	rm -rf "${RESTORE_WORK}"
-	RESTORE_WORK=""
 
 	echo "main:: reboot guest"
 	qm reboot "${VMID}" || return 1
@@ -120,6 +94,7 @@ main() {
 		return 1
 	fi
 	echo "main:: guest agent ready"
+
 	return 0
 }
 

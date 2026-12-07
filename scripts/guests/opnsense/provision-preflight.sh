@@ -13,6 +13,7 @@ KVM="${KVM-}"
 GUEST_STARTUP="${GUEST_STARTUP-}"
 GUEST_NICS_JSON="${GUEST_NICS_JSON-}"
 MACHINE_TYPE="${MACHINE_TYPE-}"
+CPU_TYPE="${CPU_TYPE-}"
 TEMPLATE_NAME="${TEMPLATE_NAME-}"
 GUEST_EXISTS="${GUEST_EXISTS-}"
 GUEST_CONFIG="${GUEST_CONFIG-}"
@@ -86,6 +87,35 @@ preflight_template() {
 	return 0
 }
 
+# Reads one key=value field from a comma-separated qm net setting.
+#
+# Inputs:
+# - $1: qm net value
+# - $2: field name such as bridge or queues
+#
+# Outputs:
+# - Field value on stdout, or empty when absent
+#
+# Returns:
+# - 0 always
+opnsense_nic_field() {
+	local net_value="$1"
+	local want="$2"
+	local fields=()
+	IFS=, read -r -a fields <<<"${net_value}"
+	local field
+	for field in "${fields[@]}"; do
+		case "${field}" in
+		"${want}="*)
+			printf '%s' "${field#"${want}"=}"
+			return 0
+			;;
+		esac
+	done
+
+	return 0
+}
+
 # Checks that a current NIC setting matches the desired NIC setting.
 #
 # Inputs:
@@ -99,29 +129,31 @@ opnsense_nic_matches() {
 	local desired="$1"
 	local current="$2"
 	local desired_model="${desired%%,*}"
-	local desired_bridge=""
-	local desired_fields=()
-	IFS=, read -r -a desired_fields <<<"${desired}"
-	local field
-	for field in "${desired_fields[@]}"; do
-		case "${field}" in
-		bridge=*) desired_bridge="${field#bridge=}" ;;
-		esac
-	done
+	local desired_bridge
+	desired_bridge="$(opnsense_nic_field "${desired}" bridge)"
+	local desired_firewall
+	desired_firewall="$(opnsense_nic_field "${desired}" firewall)"
+	local desired_queues
+	desired_queues="$(opnsense_nic_field "${desired}" queues)"
+	local desired_tag
+	desired_tag="$(opnsense_nic_field "${desired}" tag)"
 
 	local current_device="${current%%,*}"
 	local current_model="${current_device%%=*}"
-	local current_bridge=""
-	local current_fields=()
-	IFS=, read -r -a current_fields <<<"${current}"
-	for field in "${current_fields[@]}"; do
-		case "${field}" in
-		bridge=*) current_bridge="${field#bridge=}" ;;
-		esac
-	done
+	local current_bridge
+	current_bridge="$(opnsense_nic_field "${current}" bridge)"
+	local current_firewall
+	current_firewall="$(opnsense_nic_field "${current}" firewall)"
+	local current_queues
+	current_queues="$(opnsense_nic_field "${current}" queues)"
+	local current_tag
+	current_tag="$(opnsense_nic_field "${current}" tag)"
 
 	[[ "${current_model}" == "${desired_model}" &&
-		"${current_bridge}" == "${desired_bridge}" ]]
+		"${current_bridge}" == "${desired_bridge}" &&
+		"${current_firewall}" == "${desired_firewall}" &&
+		"${current_queues}" == "${desired_queues}" &&
+		"${current_tag}" == "${desired_tag}" ]]
 
 	return $?
 }
@@ -137,6 +169,9 @@ guest_config_matches() {
 	[[ "$(config_value "${GUEST_CONFIG}" kvm)" == "${KVM}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" onboot)" == "1" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" startup)" == "${GUEST_STARTUP}" ]] || return 1
+	[[ "$(config_value "${GUEST_CONFIG}" machine)" == "${MACHINE_TYPE}" ]] || return 1
+	[[ "$(config_value "${GUEST_CONFIG}" cpu)" == "${CPU_TYPE:-host}" ]] || return 1
+	[[ "$(config_value "${GUEST_CONFIG}" balloon)" == "0" ]] || return 1
 
 	config_agent_enabled "${GUEST_CONFIG}" || return 1
 

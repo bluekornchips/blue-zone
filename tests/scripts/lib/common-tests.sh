@@ -447,8 +447,8 @@ EOF
   "name": "test-guest",
   "template": 9100,
   "nics": [
-    {"bridge": "vmbr0", "model": "virtio"},
-    {"bridge": "vmbr1", "model": "virtio"}
+    {"bridge": "vmbr0", "model": "virtio", "queues": 2},
+    {"bridge": "vmbr1", "model": "virtio", "tag": 20}
   ]
 }
 EOF
@@ -460,6 +460,26 @@ EOF
 	[[ "${GUEST_STARTUP}" == "order=1" ]]
 	[[ "${GUEST_NICS_JSON}" == *"vmbr0"* ]]
 	[[ "${GUEST_NICS_JSON}" == *"vmbr1"* ]]
+	[[ "${GUEST_NICS_JSON}" == *"queues"* ]]
+	[[ "${GUEST_NICS_JSON}" == *"tag"* ]]
+}
+
+@test "load_guest_config:: rejects invalid opnsense nic queues" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "opnsense",
+  "name": "test-guest",
+  "template": 9100,
+  "nics": [
+    {"bridge": "vmbr0", "queues": 0},
+    {"bridge": "vmbr1"}
+  ]
+}
+EOF
+
+	run load_guest_config test-pve 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"queues"* ]]
 }
 
 @test "load_guest_config:: rejects SSH aliases without HostName" {

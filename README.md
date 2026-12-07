@@ -40,7 +40,7 @@ Proxmox node:
 - libguestfs-tools
 - jq
 - `nvidia-smi` for the LM Studio profile
-- genisoimage or mkisofs for OPNsense config restore
+- jq on the Proxmox node for OPNsense guest-exec exitcode checks
 
 Guest baseline for Debian VM profiles is Debian 13 with OpenSSH 10.0 or newer,
 amd64, and Docker Compose on the guest. LXC profiles use unprivileged Debian 13
@@ -302,8 +302,8 @@ make e2e
 ```
 
 Bare `make` and `make ci` run ShellCheck then Bats. `make e2e` adds
-`blue-zone health` for running LXC guests that have local config.
-Missing guest configs skip the health step.
+`blue-zone health` for running LXC and OPNsense guests that have local
+config. Missing guest configs skip the health step.
 
 No command in the test suite contacts a Proxmox node or destroys a VM.
 

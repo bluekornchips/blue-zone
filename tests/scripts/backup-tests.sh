@@ -176,11 +176,14 @@ EOF
 	TMPDIR="${BATS_TEST_TMPDIR}"
 	export TMPDIR
 	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense"
-	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env" <<'EOF'
+	local cacert="${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/ca.pem"
+	: >"${cacert}"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env" <<EOF
 OPNSENSE_URL=https://203.0.113.1
 OPNSENSE_API_KEY=key-test
 OPNSENSE_API_SECRET=secret-test
 AGE_RECIPIENT=age1testrecipient
+OPNSENSE_CACERT=${cacert}
 EOF
 	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env"
 	_write_fake_bin curl <<'INNER'
@@ -222,7 +225,25 @@ INNER
 
 	run ! grep -Fq -- 'key-test' "${FAKE_ROOT}/curl-args"
 	grep -Fxq 'user = "key-test:secret-test"' "${FAKE_ROOT}/curl-config.seen"
+	grep -Fxq "cacert = \"${cacert}\"" "${FAKE_ROOT}/curl-config.seen"
 	[[ -f "${BATS_TEST_TMPDIR}/staging/opnsense/meta.json" ]]
+}
+
+@test "backup_provider_opnsense:: rejects a missing OPNSENSE_CACERT file" {
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense"
+	cat >"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env" <<'EOF'
+OPNSENSE_URL=https://203.0.113.1
+OPNSENSE_API_KEY=key-test
+OPNSENSE_API_SECRET=secret-test
+AGE_RECIPIENT=age1testrecipient
+OPNSENSE_CACERT=/tmp/missing-opnsense-ca.pem
+EOF
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/opnsense/secrets.env"
+
+	backup_ensure_provider opnsense
+	run backup_provider_opnsense "${BATS_TEST_TMPDIR}/staging"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"OPNSENSE_CACERT file is missing"* ]]
 }
 
 @test "backup_provider_opnsense:: rejects CHANGEME API credentials" {

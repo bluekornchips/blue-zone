@@ -157,9 +157,8 @@ chmod 0600 \
    notifications, and the dedicated Tailscale route before starting dependent
    guests.
 
-If guest-agent execution fails during restore, the restore ISO stays attached
-with plaintext `config.xml` for the console importer. Use that importer, then
-detach and remove the ISO from the node.
+If guest-agent execution fails during restore, the run fails closed and leaves
+the managed guest unchanged. Fix the guest agent, then retry the restore.
 
 ## What is not covered
 

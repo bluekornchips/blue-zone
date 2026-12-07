@@ -45,7 +45,7 @@ verify_ownership() {
 			echo "verify_ownership:: refusing privileged CTID ${VMID}" >&2
 			return 1
 		fi
-	elif [[ "${DETACH}" != "true" ]] && printf '%s\n' "${config}" | grep -q '^scsi2:'; then
+	elif [[ "${DETACH}" != "true" ]] && grep -q '^scsi2:' <<<"${config}"; then
 		echo "verify_ownership:: refusing unexpected scsi2 attachment" >&2
 		return 1
 	fi
@@ -81,7 +81,7 @@ detach_data_disk() {
 	if [[ "${BACKEND}" != "qm" ]]; then
 		return 0
 	fi
-	if printf '%s\n' "${config}" | grep -q '^scsi2:'; then
+	if grep -q '^scsi2:' <<<"${config}"; then
 		qm set "${VMID}" --delete scsi2 || return 1
 	fi
 

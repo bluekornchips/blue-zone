@@ -93,6 +93,14 @@ backup_opnsense_stage() {
 		return 1
 	fi
 
+	if [[ -n "${OPNSENSE_CACERT:-}" ]]; then
+		validate_absolute_path "OPNSENSE_CACERT" "${OPNSENSE_CACERT}" || return 1
+		if [[ ! -f "${OPNSENSE_CACERT}" ]]; then
+			echo "backup_provider_opnsense:: OPNSENSE_CACERT file is missing" >&2
+			return 1
+		fi
+	fi
+
 	if ! command -v curl >/dev/null 2>&1; then
 		echo "backup_provider_opnsense:: curl is required" >&2
 		return 1
@@ -112,7 +120,12 @@ backup_opnsense_stage() {
 	echo "backup_provider_opnsense:: download config from ${OPNSENSE_URL}"
 	local curl_config
 	curl_config="$(mktemp "${plain_dir}/curl.XXXXXX")" || return 1
-	printf 'user = "%s:%s"\n' "${OPNSENSE_API_KEY}" "${OPNSENSE_API_SECRET}" >"${curl_config}" || {
+	{
+		printf 'user = "%s:%s"\n' "${OPNSENSE_API_KEY}" "${OPNSENSE_API_SECRET}"
+		if [[ -n "${OPNSENSE_CACERT:-}" ]]; then
+			printf 'cacert = "%s"\n' "${OPNSENSE_CACERT}"
+		fi
+	} >"${curl_config}" || {
 		rm -f "${curl_config}"
 		return 1
 	}

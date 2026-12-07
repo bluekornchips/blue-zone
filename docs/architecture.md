@@ -176,12 +176,10 @@ private. Full router state is restored only from age-encrypted `config.xml`.
 
 After clone and start, the workstation decrypts config to a mode-0600 temporary
 file, uploads it, and runs `scripts/remote/opnsense-restore.sh` on the node.
-That script attaches a temporary ISO and uses guest-exec to install
-`/conf/config.xml`, then reboots. On success it removes temporary plaintext
-and detaches the ISO. On guest-exec failure it leaves the ISO attached with
-plaintext `config.xml` for the console importer; detach and remove that ISO
-after recovery. `--force` requires an existing encrypted backup before
-destroying the managed VMID.
+That script waits for the guest agent, streams `/conf/config.xml` through
+`qm guest exec --pass-stdin`, validates the guest exitcode in the JSON
+response, then reboots. On success it removes temporary plaintext. `--force`
+requires an existing encrypted backup before destroying the managed VMID.
 
 Destroy queries config separately from absence handling. It refuses query
 errors, templates, unmarked guests, and name mismatches. LXC destroy also
@@ -210,8 +208,7 @@ blue-zone keeps its durable node state under `/var/lib/blue-zone`:
 
 Files outside that tree live in Proxmox default storage: the cached Debian source
 image and baked template image under `/var/lib/vz/template/iso`, cloud-init
-snippets under `/var/lib/vz/snippets`, and the OPNsense restore ISO under
-`/var/lib/vz/template/iso`.
+snippets under `/var/lib/vz/snippets`.
 
 ## Install and services
 
@@ -270,5 +267,5 @@ Providers:
 ## Release gates
 
 Bare `make` and `make ci` run ShellCheck then Bats. `make e2e` adds
-`blue-zone health` for configured running LXC guests. No guest configs
-means the health step skips.
+`blue-zone health` for configured running LXC and OPNsense guests. No guest
+configs means the health step skips.

@@ -3,6 +3,8 @@
 # Workstation-side OPNsense guest hooks for guest.sh.
 #
 
+source "${BASH_SOURCE%/*}/../remote/proxmox-config.sh"
+
 # Parse and validate OPNsense-only guest config.
 guest_opnsense_parse_config() {
 	local config="$1"
@@ -33,6 +35,20 @@ guest_opnsense_parse_config() {
 		if [[ "${model}" != "virtio" ]]; then
 			echo "load_guest_config:: unsupported nic model '${model}'" >&2
 			return 1
+		fi
+
+		local queues
+		queues="$(jq -r --argjson i "${index}" \
+			'.[$i].queues // empty' <<<"${GUEST_CONFIG_NICS_JSON}")" || return 1
+		if [[ -n "${queues}" ]]; then
+			validate_positive_int "nics[${index}].queues" "${queues}" 1 64 || return 1
+		fi
+
+		local tag
+		tag="$(jq -r --argjson i "${index}" \
+			'.[$i].tag // empty' <<<"${GUEST_CONFIG_NICS_JSON}")" || return 1
+		if [[ -n "${tag}" ]]; then
+			validate_positive_int "nics[${index}].tag" "${tag}" 1 4094 || return 1
 		fi
 		index=$((index + 1))
 	done
@@ -78,6 +94,7 @@ guest_opnsense_provision_env() {
 	GUEST_PROVISION_ENV+=(
 		"KVM=${KVM:-${DEFAULT_KVM}}"
 		"MACHINE_TYPE=${MACHINE_TYPE:-${DEFAULT_MACHINE_TYPE}}"
+		"CPU_TYPE=${CPU_TYPE:-${DEFAULT_CPU_TYPE:-host}}"
 		"GUEST_NICS_JSON=${GUEST_NICS_JSON:-[]}"
 		"GUEST_STARTUP=${GUEST_STARTUP:-${DEFAULT_OPNSENSE_STARTUP}}"
 	)
@@ -129,6 +146,52 @@ guest_opnsense_post_provision() {
 	source "${REPO_ROOT}/scripts/guests/opnsense/restore-config.sh" || return 1
 	restore_opnsense_config || return 1
 	echo "run_guest:: managed OPNsense guest is ready"
+
+	return 0
+}
+
+# Check that a managed OPNsense guest is running and answers guest-agent ping.
+#
+# Reads environment:
+# - GUEST_VMID, GUEST_NAME, PVE_HOST
+#
+# Returns:
+# - 0 on success, dry-run, or when the guest is absent or not running
+# - 1 when ownership or guest-agent ping fails
+guest_opnsense_health() {
+	if dry_run_note "guest_opnsense_health" \
+		"would ping qemu guest agent for configured VMID ${GUEST_VMID}"; then
+		return 0
+	fi
+
+	local status_output=""
+	local status=0
+	status_output="$(pve_ssh "qm status ${GUEST_VMID}" 2>&1)" || status=$?
+	if [[ "${status}" -ne 0 ]]; then
+		echo "guest_opnsense_health:: VMID ${GUEST_VMID} absent; skip"
+		return 0
+	fi
+
+	local label=""
+	local state=""
+	read -r label state _ <<<"${status_output}" || true
+	if [[ "${label}" != "status:" || "${state}" != "running" ]]; then
+		echo "guest_opnsense_health:: VMID ${GUEST_VMID} is ${state:-unknown}; skip"
+		return 0
+	fi
+
+	local config_output=""
+	config_output="$(pve_ssh "qm config ${GUEST_VMID}" 2>&1)" || {
+		echo "guest_opnsense_health:: failed to query VMID ${GUEST_VMID}" >&2
+		return 1
+	}
+	assert_managed_guest "${config_output}" "${GUEST_NAME}" name guest_opnsense_health || return 1
+
+	echo "guest_opnsense_health:: ping qemu guest agent for VMID ${GUEST_VMID} on ${PVE_HOST}"
+	if ! pve_ssh "qm agent ${GUEST_VMID} ping"; then
+		echo "guest_opnsense_health:: guest agent ping failed for VMID ${GUEST_VMID}" >&2
+		return 1
+	fi
 
 	return 0
 }

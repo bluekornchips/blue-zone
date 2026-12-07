@@ -444,7 +444,7 @@ qm_apply_base_settings() {
 # - $2: zero-based NIC index
 #
 # Outputs:
-# - qm net value, such as virtio,bridge=vmbr0
+# - qm net value, such as virtio,bridge=vmbr0,firewall=0
 format_opnsense_nic() {
 	local nics_json="$1"
 	local index="$2"
@@ -452,7 +452,19 @@ format_opnsense_nic() {
 	bridge="$(jq -er --argjson i "${index}" '.[$i].bridge' <<<"${nics_json}")" || return 1
 	local model
 	model="$(jq -er --argjson i "${index}" '.[$i].model // "virtio"' <<<"${nics_json}")" || return 1
-	printf '%s,bridge=%s' "${model}" "${bridge}"
+	local queues
+	queues="$(jq -r --argjson i "${index}" '.[$i].queues // empty' <<<"${nics_json}")" || return 1
+	local tag
+	tag="$(jq -r --argjson i "${index}" '.[$i].tag // empty' <<<"${nics_json}")" || return 1
+	local nic
+	nic="$(printf '%s,bridge=%s,firewall=0' "${model}" "${bridge}")"
+	if [[ -n "${queues}" ]]; then
+		nic+=",queues=${queues}"
+	fi
+	if [[ -n "${tag}" ]]; then
+		nic+=",tag=${tag}"
+	fi
+	printf '%s' "${nic}"
 
 	return 0
 }

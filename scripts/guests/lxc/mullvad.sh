@@ -324,8 +324,9 @@ mullvad_health() {
 	tailscale_health || return 1
 	pct exec "${VMID}" -- systemctl is-active --quiet \
 		"wg-quick@${MULLVAD_WG_INTERFACE}.service" || return 1
-	pct exec "${VMID}" -- wg show "${MULLVAD_WG_INTERFACE}" latest-handshakes |
-		grep -Eq '[[:space:]][1-9][0-9]*$' || return 1
+	grep -Eq '[[:space:]][1-9][0-9]*$' < <(
+		pct exec "${VMID}" -- wg show "${MULLVAD_WG_INTERFACE}" latest-handshakes
+	) || return 1
 
 	return 0
 }

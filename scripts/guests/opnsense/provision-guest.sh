@@ -14,6 +14,7 @@ KVM="${KVM-}"
 GUEST_STARTUP="${GUEST_STARTUP-}"
 GUEST_NICS_JSON="${GUEST_NICS_JSON-}"
 MACHINE_TYPE="${MACHINE_TYPE-}"
+CPU_TYPE="${CPU_TYPE-}"
 
 # Starts a managed OPNsense guest, or clones the template into a new guest.
 #
@@ -37,6 +38,7 @@ ensure_guest() {
 	qm_apply_base_settings "${VMID}" || return 1
 	qm set "${VMID}" --startup "${GUEST_STARTUP}" || return 1
 	qm set "${VMID}" --machine "${MACHINE_TYPE}" || return 1
+	qm set "${VMID}" --balloon 0 || return 1
 
 	local nic_count
 	nic_count="$(jq -er 'length' <<<"${GUEST_NICS_JSON}")" || return 1

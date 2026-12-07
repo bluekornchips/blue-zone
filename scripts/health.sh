@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Run LXC profile health hooks for configured running guests.
+# Run health hooks for configured running LXC and OPNsense guests.
 #
 
 source "${BASH_SOURCE%/*}/lib/proxmox/common.sh"
@@ -12,7 +12,7 @@ source "${BASH_SOURCE%/*}/lib/proxmox/common.sh"
 #
 # Returns:
 # - 0 when no configs exist, or every applicable check passes or skips
-# - 1 when a present config fails to load or a running LXC guest fails health
+# - 1 when a present config fails to load or a running guest fails health
 run_health() {
 	local home
 	home="$(blue_zone_home)" || return 1
@@ -40,11 +40,17 @@ run_health() {
 		for vmid in "${vmids[@]}"; do
 			found=1
 			load_guest_config "${pve_host}" "${vmid}" || return 1
-			if [[ "${GUEST_TYPE}" != "lxc" ]]; then
+			case "${GUEST_TYPE}" in
+			lxc)
+				guest_lxc_health || return 1
+				;;
+			opnsense)
+				guest_opnsense_health || return 1
+				;;
+			*)
 				echo "run_health:: ${pve_host} VMID ${vmid} type ${GUEST_TYPE}; skip"
-				continue
-			fi
-			guest_lxc_health || return 1
+				;;
+			esac
 		done
 	done
 

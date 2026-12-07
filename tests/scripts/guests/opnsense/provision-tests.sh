@@ -51,9 +51,12 @@ cores: 2
 kvm: 0
 onboot: 1
 startup: order=1
+machine: q35
+cpu: host
+balloon: 0
 agent: enabled=1
-net0: virtio=AA:BB:CC:DD:EE:01,firewall=1,bridge=vmbr0,queues=4
-net1: virtio=AA:BB:CC:DD:EE:02,bridge=vmbr1,tag=20
+net0: virtio=AA:BB:CC:DD:EE:01,firewall=0,bridge=vmbr0
+net1: virtio=AA:BB:CC:DD:EE:02,bridge=vmbr1,firewall=0
 EOF
 
 	return 0
@@ -97,8 +100,9 @@ _run_provision() {
 	_assert_fake_call "qm <set> <200> <--onboot> <1>"
 	_assert_fake_call "qm <set> <200> <--startup> <order=1>"
 	_assert_fake_call "qm <set> <200> <--machine> <q35>"
-	_assert_fake_call "qm <set> <200> <--net0> <virtio,bridge=vmbr0>"
-	_assert_fake_call "qm <set> <200> <--net1> <virtio,bridge=vmbr1>"
+	_assert_fake_call "qm <set> <200> <--balloon> <0>"
+	_assert_fake_call "qm <set> <200> <--net0> <virtio,bridge=vmbr0,firewall=0>"
+	_assert_fake_call "qm <set> <200> <--net1> <virtio,bridge=vmbr1,firewall=0>"
 }
 
 @test "opnsense provision:: reuses exact managed guest" {
@@ -158,9 +162,12 @@ cores: 2
 kvm: 0
 onboot: 1
 startup: order=1
+machine: q35
+cpu: host
+balloon: 0
 agent: enabled=1
-net0: virtio,bridge=vmbr0
-net1: virtio=AA:BB:CC:DD:EE:02,firewall=1,bridge=vmbr9
+net0: virtio,bridge=vmbr0,firewall=0
+net1: virtio=AA:BB:CC:DD:EE:02,firewall=0,bridge=vmbr9
 EOF
 
 	_run_provision
@@ -179,9 +186,36 @@ cores: 2
 kvm: 0
 onboot: 1
 startup: order=1
+machine: q35
+cpu: host
+balloon: 0
 agent: enabled=1
-net0: e1000=AA:BB:CC:DD:EE:01,bridge=vmbr0,firewall=1
-net1: virtio=AA:BB:CC:DD:EE:02,bridge=vmbr1
+net0: e1000=AA:BB:CC:DD:EE:01,bridge=vmbr0,firewall=0
+net1: virtio=AA:BB:CC:DD:EE:02,bridge=vmbr1,firewall=0
+EOF
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"configuration drift"* ]]
+	_assert_no_fake_call "qm <clone>"
+}
+
+@test "opnsense provision:: rejects firewall drift on existing guest" {
+	_write_golden_template
+	cat >"${CONF_DIR}/200.config" <<'EOF'
+name: router-node
+tags: blue-zone
+memory: 4096
+cores: 2
+kvm: 0
+onboot: 1
+startup: order=1
+machine: q35
+cpu: host
+balloon: 0
+agent: enabled=1
+net0: virtio=AA:BB:CC:DD:EE:01,firewall=1,bridge=vmbr0
+net1: virtio=AA:BB:CC:DD:EE:02,bridge=vmbr1,firewall=0
 EOF
 
 	_run_provision

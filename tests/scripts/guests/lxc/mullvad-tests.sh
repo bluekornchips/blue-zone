@@ -89,7 +89,7 @@ EOF
 	[[ "${secrets}" == *"TS_AUTHKEY=tskey-test"* ]]
 	[[ "${joined}" != *"TS_AUTHKEY="* ]]
 	[[ "${joined}" == *"MULLVAD_WG_CONFIG_BASE64="* ]]
-	printf '%s' "${MULLVAD_WG_CONFIG_BASE64}" | base64 -d | grep -Fq '[Interface]'
+	grep -Fq '[Interface]' < <(base64 -d <<<"${MULLVAD_WG_CONFIG_BASE64}")
 }
 
 @test "mullvad_provision_env:: fails when mullvad.conf is missing" {

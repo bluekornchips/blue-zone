@@ -9,11 +9,13 @@
   "nics": [
     {
       "bridge": "vmbr0",
-      "model": "virtio"
+      "model": "virtio",
+      "queues": 2
     },
     {
       "bridge": "vmbr1",
-      "model": "virtio"
+      "model": "virtio",
+      "queues": 2
     }
   ]
 }
