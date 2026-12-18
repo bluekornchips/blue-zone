@@ -3,6 +3,25 @@
 # Workstation-side LXC guest hooks for guest.sh.
 #
 
+# Checks whether an LXC profile composes scripts/guests/lxc/tailscale.sh.
+#
+# Inputs:
+# - $1: profile name
+#
+# Returns:
+# - 0 when the profile composes tailscale.sh
+# - 1 otherwise
+_lxc_profile_uses_tailscale() {
+	case "$1" in
+	mullvad | webhost)
+		return 0
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
 # Source scripts/guests/lxc/<profile>.sh into the current shell.
 #
 # Inputs:
@@ -23,14 +42,17 @@ guest_lxc_source_profile() {
 		echo "guest_lxc_source_profile:: missing ${profile_lib}" >&2
 		return 1
 	fi
-	if [[ "${profile}" == "mullvad" ]]; then
+
+	if _lxc_profile_uses_tailscale "${profile}"; then
 		if [[ ! -f "${tailscale_lib}" ]]; then
 			echo "guest_lxc_source_profile:: missing ${tailscale_lib}" >&2
 			return 1
 		fi
+
 		# shellcheck disable=SC1090
 		source "${tailscale_lib}" || return 1
 	fi
+
 	# shellcheck disable=SC1090
 	source "${profile_lib}" || return 1
 
@@ -74,6 +96,9 @@ guest_lxc_parse_config() {
 	GUEST_CONFIG_SERVICES=""
 	GUEST_CONFIG_LAN_CIDR=""
 	GUEST_CONFIG_FRIGATE_VMID=""
+	GUEST_CONFIG_WEBHOST_PORT=""
+	GUEST_CONFIG_WEBHOST_HEALTH_PATH=""
+	GUEST_CONFIG_WEBHOST_MODE=""
 
 	fn="${GUEST_CONFIG_LXC_PROFILE}_parse_config"
 	if declare -F "${fn}" >/dev/null 2>&1; then
@@ -124,11 +149,12 @@ guest_lxc_provision_env() {
 
 # Append LXC remote provision modules to GUEST_PROVISION_FILES.
 # Bundles only the selected profile module plus shared provision scripts.
-# Mullvad composes the Tailscale module and is bundled after that dependency.
+# Profiles that compose Tailscale bundle tailscale.sh ahead of the profile module.
 guest_lxc_provision_files() {
-	if [[ "${LXC_PROFILE}" == "mullvad" ]]; then
+	if _lxc_profile_uses_tailscale "${LXC_PROFILE}"; then
 		GUEST_PROVISION_FILES+=("${REPO_ROOT}/scripts/guests/lxc/tailscale.sh")
 	fi
+
 	GUEST_PROVISION_FILES+=(
 		"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
 		"${REPO_ROOT}/scripts/guests/lxc/provision-preflight.sh"
@@ -250,9 +276,10 @@ guest_lxc_health() {
 		"${DEFAULT_VALUES_FILES[@]}"
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh"
 	)
-	if [[ "${LXC_PROFILE}" == "mullvad" ]]; then
+	if _lxc_profile_uses_tailscale "${LXC_PROFILE}"; then
 		files+=("${REPO_ROOT}/scripts/guests/lxc/tailscale.sh")
 	fi
+
 	files+=(
 		"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh"
 		"${REPO_ROOT}/scripts/guests/lxc/health.sh"
@@ -262,6 +289,9 @@ guest_lxc_health() {
 		--env "LXC_PROFILE=${LXC_PROFILE}"
 		--env "SERVICES=${SERVICES:-}"
 		--env "MULLVAD_WG_INTERFACE=${MULLVAD_WG_INTERFACE:-${DEFAULT_MULLVAD_WG_INTERFACE:-}}"
+		--env "WEBHOST_PORT=${WEBHOST_PORT:-}"
+		--env "WEBHOST_HEALTH_PATH=${WEBHOST_HEALTH_PATH:-}"
+		--env "WEBHOST_MODE=${WEBHOST_MODE:-}"
 	)
 
 	echo "guest_lxc_health:: ${LXC_PROFILE}_health for VMID ${GUEST_VMID} on ${PVE_HOST}"

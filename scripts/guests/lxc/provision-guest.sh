@@ -101,6 +101,8 @@ ensure_state_dir() {
 create_guest() {
 	echo "create_guest:: create managed LXC ${VMID}"
 	rm -rf "${LXC_STATE_PATH}/.bootstrap" || return 1
+	local features
+	features="$(desired_features)" || return 1
 	# Remote run-script.sh sets umask 077 for secrets. That makes pct create
 	# build /var/lib/lxc/<vmid> as mode 0700, and lxc-usernsexec then cannot
 	# extract the template as mapped UID 100000. Use a permissive umask only
@@ -115,7 +117,7 @@ create_guest() {
 		--cores "${CORES}" \
 		--net0 "$(desired_net)" \
 		--unprivileged 1 \
-		--features nesting=0 \
+		--features "${features}" \
 		--onboot 1 \
 		--start 0; then
 		umask "${old_umask}"

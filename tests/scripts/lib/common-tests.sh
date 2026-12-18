@@ -263,6 +263,80 @@ EOF
 	[[ "${LAN_CIDR}" == "203.0.113.0/24" ]]
 }
 
+@test "load_guest_config:: loads lxc webhost profile defaults and secrets" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "webhost",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.55/24",
+  "gateway": "203.0.113.1"
+}
+EOF
+	# shellcheck disable=SC2031
+	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/webhost"
+	# shellcheck disable=SC2031
+	printf 'TS_AUTHKEY=tskey-webhost\n' \
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/webhost/secrets.env"
+	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/webhost/secrets.env"
+
+	load_guest_config test-pve 100
+	[[ "${LXC_PROFILE}" == "webhost" ]]
+	[[ "${MEMORY_MB}" == "2048" ]]
+	[[ "${CORES}" == "2" ]]
+	[[ "${LXC_ROOTFS_GB}" == "16" ]]
+	[[ "${LXC_STATE_PATH}" == "/var/lib/blue-zone/guests/100/webhost" ]]
+	[[ "${TS_AUTHKEY}" == "tskey-webhost" ]]
+	[[ "${SERVICES}" == "" ]]
+	[[ "${WEBHOST_PORT}" == "4173" ]]
+	[[ "${WEBHOST_HEALTH_PATH}" == "/api/health" ]]
+	[[ "${WEBHOST_MODE}" == "serve" ]]
+}
+
+@test "load_guest_config:: loads custom webhost port, health_path, and funnel mode" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "webhost",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.55/24",
+  "gateway": "203.0.113.1",
+  "webhost": {
+    "port": 8080,
+    "health_path": "/healthz",
+    "mode": "funnel"
+  }
+}
+EOF
+
+	load_guest_config test-pve 100
+	[[ "${WEBHOST_PORT}" == "8080" ]]
+	[[ "${WEBHOST_HEALTH_PATH}" == "/healthz" ]]
+	[[ "${WEBHOST_MODE}" == "funnel" ]]
+}
+
+@test "load_guest_config:: rejects invalid webhost mode" {
+	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
+{
+  "type": "lxc",
+  "profile": "webhost",
+  "name": "test-guest",
+  "bridge": "vmbr0",
+  "ip": "203.0.113.55/24",
+  "gateway": "203.0.113.1",
+  "webhost": {
+    "mode": "open"
+  }
+}
+EOF
+
+	run load_guest_config test-pve 100
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"serve or funnel"* ]]
+}
+
 @test "load_guest_config:: defaults exit to false and skips frigate when absent" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {

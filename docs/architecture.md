@@ -113,8 +113,8 @@ A profile needs `scripts/guests/lxc/<profile>.sh`, a
 provision basename. That module owns resource defaults, optional config
 parse, mount target, preflight, device attach, bootstrap, and health hooks.
 Provision bundles the selected profile module plus the shared provision
-scripts. Mullvad also bundles the Tailscale module because it composes that
-profile.
+scripts. Mullvad and webhost also bundle the Tailscale module because both
+compose that profile.
 
 The CT root on configured guest storage, examples use `local-lvm`, is disposable.
 Durable state lives only on a host bind mount under
@@ -123,6 +123,9 @@ Durable state lives only on a host bind mount under
 - LM Studio mounts to `/root/.lmstudio`
 - Tailscale and Mullvad mount to `/var/lib/tailscale`
 - Syncthing mounts to `/var/lib/syncthing`
+- Webhost mounts to `/var/lib/webhost`, symlinks `/var/lib/tailscale` to
+  `/var/lib/webhost/tailscale`, and keeps Compose files and durable app volumes
+  under `app` and `data`
 
 Preflight validates profile, bridge, ostemplate, rootfs size, static network,
 state path prefix, and required host devices. LM Studio requires an active host
@@ -155,7 +158,10 @@ key. blue-zone rewrites that file before each SSH call and each guest rsync
 call. A run that creates a guest clears its alias and HostName from
 `known_hosts` before the post-provision SSH wait.
 
-Native packages run under systemd inside the CT. Docker nesting is not used.
+Other LXC profiles run native packages under systemd inside the CT with
+`nesting=0`. The `webhost` profile is the scoped exception that enables
+`keyctl=1,nesting=1` so Docker Compose runs inside an unprivileged CT beside
+Tailscale Serve or Funnel.
 
 To add a profile: create `scripts/guests/lxc/<name>.sh`,
 `config/guests/<name>.sh`, examples and docs as needed, and tests.

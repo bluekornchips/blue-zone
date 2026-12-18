@@ -136,6 +136,68 @@ desired_mp0() {
 	return 0
 }
 
+# Prints the Proxmox features string for the active LXC profile.
+#
+# Outputs:
+# - Feature list on stdout, defaulting to nesting=0
+#
+# Returns:
+# - 0 on success
+# - Nonzero when a profile features hook fails
+desired_features() {
+	local fn="${LXC_PROFILE}_features"
+	if declare -F "${fn}" >/dev/null 2>&1; then
+		"${fn}"
+		return $?
+	fi
+
+	printf 'nesting=0'
+
+	return 0
+}
+
+# Normalizes a comma-separated feature list into sorted lines.
+#
+# Inputs:
+# - $1: comma-separated Proxmox features string
+#
+# Outputs:
+# - Sorted feature tokens on stdout, one per line
+#
+# Returns:
+# - 0 when sorted
+# - Nonzero on sort failure
+_normalize_features() {
+	local raw="$1"
+	local tokens=()
+
+	IFS=, read -ra tokens <<<"${raw}"
+	printf '%s\n' "${tokens[@]}" | LC_ALL=C sort
+
+	return $?
+}
+
+# Checks that the existing CT features match the profile's desired features.
+#
+# Returns:
+# - 0 when the feature sets match
+# - 1 on drift or empty features
+features_match() {
+	local actual
+	actual="$(config_value "${GUEST_CONFIG}" features)"
+	local desired
+	desired="$(desired_features)" || return 1
+	[[ -n "${actual}" && -n "${desired}" ]] || return 1
+
+	local actual_norm
+	actual_norm="$(_normalize_features "${actual}")" || return 1
+	local desired_norm
+	desired_norm="$(_normalize_features "${desired}")" || return 1
+	[[ "${actual_norm}" == "${desired_norm}" ]]
+
+	return $?
+}
+
 # Checks that the existing CT config matches the desired settings.
 #
 # Returns:
@@ -147,7 +209,7 @@ guest_config_matches() {
 	[[ "$(config_value "${GUEST_CONFIG}" cores)" == "${CORES}" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" unprivileged)" == "1" ]] || return 1
 	[[ "$(config_value "${GUEST_CONFIG}" onboot)" == "1" ]] || return 1
-	[[ "$(config_value "${GUEST_CONFIG}" features)" == "nesting=0" ]] || return 1
+	features_match || return 1
 	local net0
 	net0="$(config_value "${GUEST_CONFIG}" net0)"
 	# Proxmox reorders net0 keys and injects hwaddr/type after create.

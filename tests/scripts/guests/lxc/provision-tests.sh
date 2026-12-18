@@ -117,6 +117,9 @@ destroy) rm -f "${cfg}" ;;
 exec)
 	[[ -n "${PCT_EXEC_FAIL_MATCH:-}" && "$*" == *"${PCT_EXEC_FAIL_MATCH}"* ]] && exit 1
 	[[ "$*" == *"--query-gpu=driver_version"* ]] && printf '570.86.16\n'
+	[[ "$*" == *"tailscale serve status"* ]] && printf 'https://web-host.tail12345.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:4173\n'
+	[[ "$*" == *"tailscale funnel status"* ]] && printf 'No serve config\n'
+	[[ "$*" == *"ps --status running --quiet"* ]] && printf 'abc123def456\n'
 	exit 0
 	;;
 *) exit 1 ;;
@@ -167,6 +170,14 @@ _run_provision() {
 	local name="${2:-test-guest}"
 
 	_load_default_values
+	local profile_files=("${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh")
+	if [[ "${LXC_PROFILE}" == "webhost" ]]; then
+		profile_files=(
+			"${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
+			"${REPO_ROOT}/scripts/guests/lxc/webhost.sh"
+		)
+	fi
+
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
 		FAKE_ROOT="${FAKE_ROOT}" \
@@ -186,6 +197,11 @@ _run_provision() {
 		TS_AUTHKEY="${TS_AUTHKEY}" \
 		TS_EXTRA_ARGS="${TS_EXTRA_ARGS}" \
 		SYNCTHING_GUI_PASSWORD="${SYNCTHING_GUI_PASSWORD:-}" \
+		WEBHOST_COMPOSE_BASE64="${WEBHOST_COMPOSE_BASE64:-}" \
+		WEBHOST_APP_ENV_BASE64="${WEBHOST_APP_ENV_BASE64:-}" \
+		WEBHOST_PORT="${WEBHOST_PORT:-}" \
+		WEBHOST_HEALTH_PATH="${WEBHOST_HEALTH_PATH:-}" \
+		WEBHOST_MODE="${WEBHOST_MODE:-}" \
 		PCT_QUERY_ERROR_ID="${PCT_QUERY_ERROR_ID:-}" \
 		PCT_EXEC_FAIL_MATCH="${PCT_EXEC_FAIL_MATCH:-}" \
 		PCT_FAIL_START="${PCT_FAIL_START:-}" \
@@ -193,7 +209,7 @@ _run_provision() {
 		bash <(cat \
 			"${DEFAULT_VALUES_FILES[@]}" \
 			"${REPO_ROOT}/scripts/remote/proxmox-config.sh" \
-			"${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh" \
+			"${profile_files[@]}" \
 			"${REPO_ROOT}/scripts/guests/lxc/provision-preflight.sh" \
 			"${REPO_ROOT}/scripts/guests/lxc/provision-guest.sh" \
 			"${PROVISION}") \
@@ -596,4 +612,70 @@ EOF
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"rebuild it with --force"* ]]
 	_assert_no_fake_call "pct <create>"
+}
+
+@test "provision.sh:: creates unprivileged webhost CT with keyctl,nesting features and bind mount" {
+	LXC_PROFILE="webhost"
+	LXC_STATE_PATH="${STATE_ROOT}/105/webhost"
+	MEMORY_MB=2048
+	CORES=2
+	LXC_ROOTFS_GB=16
+	STATIC_IP="203.0.113.55/24"
+	TS_EXTRA_ARGS=""
+	WEBHOST_COMPOSE_BASE64="$(printf 'services:\n  app:\n    image: example:latest\n' | base64 | tr -d '\n')"
+	WEBHOST_PORT=4173
+	WEBHOST_HEALTH_PATH="/api/health"
+	WEBHOST_MODE="serve"
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES LXC_ROOTFS_GB STATIC_IP TS_EXTRA_ARGS
+	export WEBHOST_COMPOSE_BASE64 WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_MODE
+
+	_run_provision 105
+	[[ "${status}" -eq 0 ]]
+	_assert_fake_call "pct <create> <105>"
+	_assert_fake_call "pct <set> <105> <--dev0> </dev/net/tun>"
+	grep -Fq -- "features: keyctl=1,nesting=1" "${CONF_DIR}/105.config"
+	grep -Fq -- "mp0: ${LXC_STATE_PATH},mp=/var/lib/webhost" "${CONF_DIR}/105.config"
+	grep -Fq -- "unprivileged: 1" "${CONF_DIR}/105.config"
+	[[ "${output}" == *"GUEST_IP=203.0.113.55"* ]]
+}
+
+@test "provision.sh:: accepts reordered Proxmox features on managed webhost CT" {
+	LXC_PROFILE="webhost"
+	LXC_STATE_PATH="${STATE_ROOT}/105/webhost"
+	MEMORY_MB=2048
+	CORES=2
+	STATIC_IP="203.0.113.55/24"
+	TS_EXTRA_ARGS=""
+	WEBHOST_COMPOSE_BASE64="$(printf 'services:\n  app:\n    image: example:latest\n' | base64 | tr -d '\n')"
+	WEBHOST_PORT=4173
+	WEBHOST_HEALTH_PATH="/api/health"
+	WEBHOST_MODE="serve"
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP TS_EXTRA_ARGS
+	export WEBHOST_COMPOSE_BASE64 WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_MODE
+	_mark_bootstrap_done root_ssh webhost_layout webhost_tailscale_apt webhost_docker webhost_tailscale_up
+	cat >"${CONF_DIR}/105.config" <<EOF
+hostname: test-guest
+tags: blue-zone
+memory: ${MEMORY_MB}
+cores: ${CORES}
+unprivileged: 1
+onboot: 1
+features: nesting=1,keyctl=1
+net0: name=eth0,bridge=${LXC_BRIDGE},ip=${STATIC_IP},gw=${GATEWAY}
+mp0: ${LXC_STATE_PATH},mp=/var/lib/webhost
+EOF
+
+	_run_provision 105
+	[[ "${status}" -eq 0 ]]
+	_assert_no_fake_call "pct <create>"
+	[[ "${output}" == *"managed configuration matches"* ]]
+}
+
+@test "provision.sh:: rejects feature drift on managed LXC" {
+	_write_matching_guest
+	sed -i 's/features: nesting=0/features: keyctl=1,nesting=1/' "${CONF_DIR}/101.config"
+
+	_run_provision
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"configuration drift detected"* ]]
 }

@@ -96,6 +96,17 @@ _run_guest() {
 	[[ "${joined}" != *"/scripts/guests/lxc/mullvad.sh"* ]]
 }
 
+@test "guest_lxc_provision_files:: bundles tailscale ahead of webhost" {
+	GUEST_TYPE="lxc"
+	LXC_PROFILE="webhost"
+	GUEST_PROVISION_FILES=()
+	guest_provision_files
+	local joined
+	joined="$(printf '%s\n' "${GUEST_PROVISION_FILES[@]}")"
+	[[ "${joined}" == *"/scripts/guests/lxc/tailscale.sh"*"/scripts/guests/lxc/webhost.sh"* ]]
+	[[ "${joined}" != *"/scripts/guests/lxc/mullvad.sh"* ]]
+}
+
 @test "wait_guest_ssh:: succeeds after a working probe" {
 	_install_ssh
 
@@ -361,6 +372,23 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	[[ "${output}" == *"profile syncthing"* ]]
 	[[ "${output}" == *"persistent state /var/lib/blue-zone/guests/103/syncthing"* ]]
+}
+
+@test "run_guest:: dry-run reports webhost profile and bind state" {
+	DRY_RUN="true"
+	GUEST_TYPE="lxc"
+	LXC_PROFILE="webhost"
+	LXC_BRIDGE="vmbr0"
+	LXC_STATE_PATH="/var/lib/blue-zone/guests/105/webhost"
+	LXC_OSTEMPLATE="local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+	LXC_ROOTFS_GB="16"
+	export DRY_RUN GUEST_TYPE LXC_PROFILE LXC_BRIDGE LXC_STATE_PATH
+	export LXC_OSTEMPLATE LXC_ROOTFS_GB
+
+	run run_guest
+	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"profile webhost"* ]]
+	[[ "${output}" == *"persistent state /var/lib/blue-zone/guests/105/webhost"* ]]
 }
 
 @test "run_guest:: dry-run reports OPNsense config restore" {

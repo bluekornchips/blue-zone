@@ -18,6 +18,7 @@ VMID; example directory names are profile labels only.
 | LM Studio LXC   | [examples/guests/lmstudio](../examples/guests/lmstudio)   | 102         |
 | Syncthing LXC   | [examples/guests/syncthing](../examples/guests/syncthing) | 103         |
 | Mullvad LXC     | [examples/guests/mullvad](../examples/guests/mullvad)     | 104         |
+| Webhost LXC     | [examples/guests/webhost](../examples/guests/webhost)     | 105         |
 | OPNsense        | [examples/guests/opnsense](../examples/guests/opnsense)   | 200         |
 
 ## Guides
@@ -27,6 +28,7 @@ VMID; example directory names are profile labels only.
 - [Bring-your-own Mullvad WireGuard](guests/mullvad.md)
 - [LM Studio with shared NVIDIA GPU](guests/lmstudio.md)
 - [Syncthing sync hub](guests/syncthing.md)
+- [Local web host with Tailscale Serve or Funnel](guests/webhost.md)
 - [OPNsense rebuildable router](guests/opnsense.md)
 
 ## Day-to-day LXC power control

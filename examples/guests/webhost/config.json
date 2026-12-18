@@ -1,0 +1,19 @@
+{
+  "type": "lxc",
+  "profile": "webhost",
+  "name": "web-host",
+  "storage": "local-lvm",
+  "ostemplate": "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst",
+  "memory_mb": 2048,
+  "cores": 2,
+  "rootfs_gb": 16,
+  "bridge": "vmbr0",
+  "ip": "203.0.113.55/24",
+  "gateway": "203.0.113.1",
+  "state_path": "/var/lib/blue-zone/guests/105/webhost",
+  "webhost": {
+    "port": 4173,
+    "health_path": "/api/health",
+    "mode": "serve"
+  }
+}

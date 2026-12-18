@@ -12,6 +12,8 @@ Supported guest profiles:
 - Unprivileged Syncthing LXC sync hub, example VMID 103
 - Unprivileged [bring-your-own Mullvad](docs/guests/mullvad.md) LXC exit node,
   example VMID 104
+- Unprivileged [local web host](docs/guests/webhost.md) LXC with Tailscale Serve
+  or Funnel and Docker Compose, example VMID 105
 - Rebuildable OPNsense router from a golden template, example VMID 200
 
 Operator walkthroughs for those profiles live in
