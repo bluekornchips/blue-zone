@@ -420,3 +420,92 @@ INNER
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"loopback health probe failed"* ]]
 }
+
+@test "webhost_parse_config:: validates optional source_dir and data_owner" {
+	local src_dir="${BATS_TEST_TMPDIR}/app-src"
+	mkdir -p "${src_dir}"
+	printf 'FROM alpine\n' >"${src_dir}/Dockerfile"
+	local config="${BATS_TEST_TMPDIR}/config.json"
+	cat >"${config}" <<EOF
+{
+  "webhost": {
+    "source_dir": "${src_dir}",
+    "data_owner": "1000:1000"
+  }
+}
+EOF
+
+	webhost_parse_config "${config}"
+	[[ "${GUEST_CONFIG_WEBHOST_SOURCE_DIR}" == "${src_dir}" ]]
+	[[ "${GUEST_CONFIG_WEBHOST_DATA_OWNER}" == "1000:1000" ]]
+
+	printf '{"webhost":{"data_owner":"node:node"}}\n' >"${config}"
+	run webhost_parse_config "${config}"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"uid:gid"* ]]
+
+	printf '{"webhost":{"source_dir":"/nonexistent/src"}}\n' >"${config}"
+	run webhost_parse_config "${config}"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"Dockerfile"* ]]
+}
+
+@test "webhost_provision_env:: sets WEBHOST_DEFER_COMPOSE when source_dir is configured" {
+	local src_dir="${BATS_TEST_TMPDIR}/app-src"
+	mkdir -p "${src_dir}"
+	printf 'FROM alpine\n' >"${src_dir}/Dockerfile"
+	WEBHOST_SOURCE_DIR="${src_dir}"
+	WEBHOST_DATA_OWNER="1000:1000"
+	GUEST_PROVISION_ENV=()
+	GUEST_PROVISION_SECRETS=()
+	export WEBHOST_SOURCE_DIR WEBHOST_DATA_OWNER
+	_write_webhost_files
+
+	webhost_provision_env
+
+	local env_joined="${GUEST_PROVISION_ENV[*]}"
+	[[ "${env_joined}" == *"WEBHOST_DEFER_COMPOSE=1"* ]]
+	[[ "${env_joined}" == *"WEBHOST_DATA_OWNER=1000:1000"* ]]
+}
+
+@test "sync_webhost_compose:: skips compose up when WEBHOST_DEFER_COMPOSE is 1" {
+	WEBHOST_DEFER_COMPOSE="1"
+	export WEBHOST_DEFER_COMPOSE
+
+	run sync_webhost_compose
+	[[ "${status}" -eq 0 ]]
+	grep -Fq -- '/var/lib/webhost/app/docker-compose.yaml --perms 0644' "${FAKE_ROOT}/pct.log"
+	run ! grep -Fq -- 'docker compose' "${FAKE_ROOT}/pct.log"
+}
+
+@test "webhost_post_provision:: rsyncs source, builds compose, and runs health" {
+	local src_dir="${BATS_TEST_TMPDIR}/app-src"
+	mkdir -p "${src_dir}"
+	printf 'FROM alpine\n' >"${src_dir}/Dockerfile"
+	WEBHOST_SOURCE_DIR="${src_dir}"
+	GUEST_USER="root"
+	GUEST_NAME="web-host"
+	export WEBHOST_SOURCE_DIR GUEST_USER GUEST_NAME
+
+	require_commands() {
+		return 0
+	}
+	remote_rsync() {
+		printf 'rsync %s\n' "$*" >>"${FAKE_ROOT}/post.log"
+		return 0
+	}
+	guest_ssh() {
+		printf 'ssh %s\n' "$*" >>"${FAKE_ROOT}/post.log"
+		return 0
+	}
+	guest_lxc_health() {
+		printf 'health\n' >>"${FAKE_ROOT}/post.log"
+		return 0
+	}
+
+	run webhost_post_provision
+	[[ "${status}" -eq 0 ]]
+	grep -Fq -- "--exclude=.env.* --exclude=data ${src_dir}/ web-host:/var/lib/webhost/src/" "${FAKE_ROOT}/post.log"
+	grep -Fq -- "ssh docker compose --project-directory /var/lib/webhost/app -f /var/lib/webhost/app/docker-compose.yaml up -d --build --remove-orphans" "${FAKE_ROOT}/post.log"
+	grep -Fxq -- "health" "${FAKE_ROOT}/post.log"
+}

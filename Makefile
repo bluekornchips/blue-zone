@@ -1,4 +1,5 @@
 SHELLCHECK ?= shellcheck
+SHFMT ?= shfmt
 BATS ?= bats
 BATS_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 BATS_COMMAND := $(BATS) --timing --verbose-run --formatter pretty --jobs $(BATS_JOBS) --no-parallelize-within-files
@@ -38,8 +39,13 @@ endef
 
 .DEFAULT_GOAL := ci
 
-.PHONY: ci lint test health e2e
+.PHONY: ci format lint test health e2e
 .PHONY: run deploy create destroy start stop restart logs
+
+format:
+	@echo "format: shfmt $$($(SHFMT) -f . | wc -l) files"
+	@$(SHFMT) -w .
+	@echo "format: shfmt ok"
 
 lint:
 	@$(SHELLCHECK) $(SHELL_FILES)

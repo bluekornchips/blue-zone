@@ -9,6 +9,9 @@ WEBHOST_PORT="${WEBHOST_PORT:-${DEFAULT_WEBHOST_PORT}}"
 WEBHOST_HEALTH_PATH="${WEBHOST_HEALTH_PATH:-${DEFAULT_WEBHOST_HEALTH_PATH}}"
 WEBHOST_MODE="${WEBHOST_MODE:-${DEFAULT_WEBHOST_MODE}}"
 WEBHOST_STATE_TARGET="${WEBHOST_STATE_TARGET:-${DEFAULT_WEBHOST_STATE_TARGET}}"
+WEBHOST_SOURCE_DIR="${WEBHOST_SOURCE_DIR:-}"
+WEBHOST_DATA_OWNER="${WEBHOST_DATA_OWNER:-}"
+WEBHOST_DEFER_COMPOSE="${WEBHOST_DEFER_COMPOSE:-0}"
 WEBHOST_COMPOSE_BASE64="${WEBHOST_COMPOSE_BASE64:-}"
 WEBHOST_APP_ENV_BASE64="${WEBHOST_APP_ENV_BASE64:-}"
 APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-${DEFAULT_APT_KEYRINGS_DIR}}"
@@ -88,7 +91,7 @@ webhost_parse_config() {
 
 	local unknown_keys
 	unknown_keys="$(jq -er \
-		'(.webhost // {}) | (keys - ["port", "health_path", "mode"]) | join(",")' \
+		'(.webhost // {}) | (keys - ["port", "health_path", "mode", "source_dir", "data_owner"]) | join(",")' \
 		"${config}")" || return 1
 	if [[ -n "${unknown_keys}" ]]; then
 		echo "load_guest_config:: unsupported webhost key '${unknown_keys}'" >&2
@@ -123,10 +126,29 @@ webhost_parse_config() {
 		;;
 	esac
 
+	local source_dir
+	source_dir="$(jq -er '(.webhost.source_dir // "") | select(type == "string")' "${config}")" || return 1
+	if [[ -n "${source_dir}" ]]; then
+		validate_absolute_path "webhost.source_dir" "${source_dir}" || return 1
+		if [[ ! -d "${source_dir}" || ! -f "${source_dir}/Dockerfile" ]]; then
+			echo "load_guest_config:: webhost.source_dir must be a directory containing a Dockerfile" >&2
+			return 1
+		fi
+	fi
+
+	local data_owner
+	data_owner="$(jq -er '(.webhost.data_owner // "") | select(type == "string")' "${config}")" || return 1
+	if [[ -n "${data_owner}" && ! "${data_owner}" =~ ^[0-9]+:[0-9]+$ ]]; then
+		echo "load_guest_config:: webhost.data_owner must match uid:gid" >&2
+		return 1
+	fi
+
 	GUEST_CONFIG_SERVICES=""
 	GUEST_CONFIG_WEBHOST_PORT="${port}"
 	GUEST_CONFIG_WEBHOST_HEALTH_PATH="${health_path}"
 	GUEST_CONFIG_WEBHOST_MODE="${mode}"
+	GUEST_CONFIG_WEBHOST_SOURCE_DIR="${source_dir}"
+	GUEST_CONFIG_WEBHOST_DATA_OWNER="${data_owner}"
 
 	return 0
 }
@@ -205,11 +227,23 @@ webhost_provision_env() {
 		GUEST_PROVISION_SECRETS+=("WEBHOST_APP_ENV_BASE64=${app_env_b64}")
 	fi
 
+	local defer_compose=0
+	if [[ -n "${WEBHOST_SOURCE_DIR:-}" ]]; then
+		if [[ ! -d "${WEBHOST_SOURCE_DIR}" || ! -f "${WEBHOST_SOURCE_DIR}/Dockerfile" ]]; then
+			echo "webhost_provision_env:: invalid WEBHOST_SOURCE_DIR '${WEBHOST_SOURCE_DIR}'" >&2
+			return 1
+		fi
+
+		defer_compose=1
+	fi
+
 	GUEST_PROVISION_ENV+=(
 		"WEBHOST_COMPOSE_BASE64=${compose_b64}"
 		"WEBHOST_PORT=${WEBHOST_PORT:-${DEFAULT_WEBHOST_PORT}}"
 		"WEBHOST_HEALTH_PATH=${WEBHOST_HEALTH_PATH:-${DEFAULT_WEBHOST_HEALTH_PATH}}"
 		"WEBHOST_MODE=${WEBHOST_MODE:-${DEFAULT_WEBHOST_MODE}}"
+		"WEBHOST_DATA_OWNER=${WEBHOST_DATA_OWNER:-}"
+		"WEBHOST_DEFER_COMPOSE=${defer_compose}"
 	)
 
 	return 0
@@ -219,7 +253,7 @@ webhost_provision_env() {
 #
 # Reads environment:
 # - WEBHOST_COMPOSE_BASE64, WEBHOST_APP_ENV_BASE64
-# - WEBHOST_PORT, WEBHOST_HEALTH_PATH, WEBHOST_MODE
+# - WEBHOST_PORT, WEBHOST_HEALTH_PATH, WEBHOST_MODE, WEBHOST_DATA_OWNER
 #
 # Returns:
 # - 0 when preflight passes
@@ -227,6 +261,11 @@ webhost_provision_env() {
 webhost_preflight() {
 	tailscale_preflight || return 1
 	_validate_webhost_settings || return 1
+	if [[ -n "${WEBHOST_DATA_OWNER}" && ! "${WEBHOST_DATA_OWNER}" =~ ^[0-9]+:[0-9]+$ ]]; then
+		echo "webhost_preflight:: invalid WEBHOST_DATA_OWNER '${WEBHOST_DATA_OWNER}'" >&2
+		return 1
+	fi
+
 	if [[ -z "${WEBHOST_COMPOSE_BASE64}" ]]; then
 		echo "webhost_preflight:: WEBHOST_COMPOSE_BASE64 is required" >&2
 		return 1
@@ -280,9 +319,14 @@ webhost_attach_devices() {
 prepare_webhost_layout_guest() {
 	local state_target="${WEBHOST_STATE_TARGET:-/var/lib/webhost}"
 	local tailscale_link="${WEBHOST_TAILSCALE_LINK:-/var/lib/tailscale}"
+	local data_owner="${WEBHOST_DATA_OWNER:-}"
 
-	mkdir -p "${state_target}/tailscale" "${state_target}/app" "${state_target}/data" || return 1
+	mkdir -p "${state_target}/tailscale" "${state_target}/app" "${state_target}/data" "${state_target}/src" || return 1
 	chmod 0700 "${state_target}/tailscale" "${state_target}/app" || return 1
+	if [[ -n "${data_owner}" ]]; then
+		chown "${data_owner}" "${state_target}/data" || return 1
+		chmod 0750 "${state_target}/data" || return 1
+	fi
 
 	if [[ -e "${tailscale_link}" && ! -L "${tailscale_link}" ]]; then
 		if [[ -d "${tailscale_link}" ]]; then
@@ -308,6 +352,7 @@ prepare_webhost_layout_guest() {
 prepare_webhost_layout() {
 	pct exec "${VMID}" -- env \
 		WEBHOST_STATE_TARGET="${WEBHOST_STATE_TARGET}" \
+		WEBHOST_DATA_OWNER="${WEBHOST_DATA_OWNER}" \
 		bash -c "$(declare -f prepare_webhost_layout_guest); prepare_webhost_layout_guest"
 
 	return $?
@@ -469,6 +514,7 @@ sync_webhost_compose() {
 	fi
 
 	rm -f "${compose_tmp}" "${app_env_tmp}"
+	[[ "${WEBHOST_DEFER_COMPOSE}" == "1" ]] && return 0
 
 	pct exec "${VMID}" -- docker compose \
 		--project-directory "${app_dir}" \
@@ -580,6 +626,8 @@ webhost_health() {
 		return 1
 	fi
 
+	[[ "${WEBHOST_DEFER_COMPOSE}" == "1" ]] && return 0
+
 	local app_dir="${WEBHOST_STATE_TARGET}/app"
 	local running
 	running="$(pct exec "${VMID}" -- docker compose \
@@ -596,6 +644,49 @@ webhost_health() {
 		echo "webhost_health:: loopback health probe failed" >&2
 		return 1
 	fi
+
+	return 0
+}
+
+# Sync optional local source_dir into the CT, build and start Compose, and run health checks.
+#
+# Reads environment:
+# - WEBHOST_SOURCE_DIR, WEBHOST_STATE_TARGET, GUEST_USER, GUEST_NAME
+#
+# Side Effects:
+# - Rsyncs WEBHOST_SOURCE_DIR to WEBHOST_STATE_TARGET/src on the guest
+# - Runs docker compose up -d --build --remove-orphans on the guest
+# - Runs guest_lxc_health to verify containers and loopback health
+#
+# Returns:
+# - 0 when source_dir is unset or sync, build, and health succeed
+# - 1 on failure
+webhost_post_provision() {
+	[[ -n "${WEBHOST_SOURCE_DIR:-}" ]] || return 0
+	require_commands rsync || return 1
+
+	local app_dir="${WEBHOST_STATE_TARGET}/app"
+	local src_dir="${WEBHOST_STATE_TARGET}/src"
+
+	echo "webhost_post_provision:: sync ${WEBHOST_SOURCE_DIR} to ${GUEST_NAME}:${src_dir}"
+	remote_rsync "${GUEST_USER}" \
+		--delete \
+		--exclude='.git' \
+		--exclude='node_modules' \
+		--exclude='dist' \
+		--exclude='.env' \
+		--exclude='.env.*' \
+		--exclude='data' \
+		"${WEBHOST_SOURCE_DIR%/}/" \
+		"${GUEST_NAME}:${src_dir}/" || return 1
+
+	echo "webhost_post_provision:: build and start Compose stack on ${GUEST_NAME}"
+	guest_ssh docker compose \
+		--project-directory "${app_dir}" \
+		-f "${app_dir}/docker-compose.yaml" \
+		up -d --build --remove-orphans || return 1
+
+	guest_lxc_health || return 1
 
 	return 0
 }

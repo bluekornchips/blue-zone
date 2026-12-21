@@ -99,6 +99,8 @@ guest_lxc_parse_config() {
 	GUEST_CONFIG_WEBHOST_PORT=""
 	GUEST_CONFIG_WEBHOST_HEALTH_PATH=""
 	GUEST_CONFIG_WEBHOST_MODE=""
+	GUEST_CONFIG_WEBHOST_SOURCE_DIR=""
+	GUEST_CONFIG_WEBHOST_DATA_OWNER=""
 
 	fn="${GUEST_CONFIG_LXC_PROFILE}_parse_config"
 	if declare -F "${fn}" >/dev/null 2>&1; then
@@ -184,6 +186,14 @@ guest_lxc_remote_args() {
 guest_lxc_post_provision() {
 	echo "run_guest:: provision finished for LXC SSH alias ${GUEST_NAME}"
 	guest_wait_ssh_ready "${GUEST_NAME}" || return 1
+	if [[ -n "${LXC_PROFILE:-}" ]]; then
+		guest_lxc_source_profile "${LXC_PROFILE}" || return 1
+		local fn="${LXC_PROFILE}_post_provision"
+		if declare -F "${fn}" >/dev/null 2>&1; then
+			"${fn}" || return 1
+		fi
+	fi
+
 	echo "run_guest:: managed LXC guest is ready as SSH alias ${GUEST_NAME}"
 
 	return 0
