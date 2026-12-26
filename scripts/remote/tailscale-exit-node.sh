@@ -4,7 +4,7 @@
 # Tailscale must already be up. Run as root.
 #
 # Usage:
-#   LAN_CIDR=192.168.6.0/24 ./scripts/remote/tailscale-exit-node.sh
+#   LAN_CIDR=203.0.113.0/24 ./scripts/remote/tailscale-exit-node.sh
 #
 
 SYSCTL_DROP_IN="${SYSCTL_DROP_IN:-/etc/sysctl.d/99-blue-zone-tailscale-exit.conf}"
@@ -66,7 +66,7 @@ main() {
 		return 1
 	fi
 	if [[ -z "${LAN_CIDR:-}" ]]; then
-		echo "main:: set LAN_CIDR, for example 192.168.6.0/24" >&2
+		echo "main:: set LAN_CIDR, for example 203.0.113.0/24" >&2
 		return 1
 	fi
 	if ! command -v tailscale >/dev/null 2>&1; then

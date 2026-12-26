@@ -13,7 +13,7 @@
 # - 1 otherwise
 _lxc_profile_uses_tailscale() {
 	case "$1" in
-	mullvad | webhost)
+	mullvad)
 		return 0
 		;;
 	*)
@@ -98,7 +98,6 @@ guest_lxc_parse_config() {
 	GUEST_CONFIG_FRIGATE_VMID=""
 	GUEST_CONFIG_WEBHOST_PORT=""
 	GUEST_CONFIG_WEBHOST_HEALTH_PATH=""
-	GUEST_CONFIG_WEBHOST_MODE=""
 	GUEST_CONFIG_WEBHOST_SOURCE_DIR=""
 	GUEST_CONFIG_WEBHOST_DATA_OWNER=""
 
@@ -301,7 +300,6 @@ guest_lxc_health() {
 		--env "MULLVAD_WG_INTERFACE=${MULLVAD_WG_INTERFACE:-${DEFAULT_MULLVAD_WG_INTERFACE:-}}"
 		--env "WEBHOST_PORT=${WEBHOST_PORT:-}"
 		--env "WEBHOST_HEALTH_PATH=${WEBHOST_HEALTH_PATH:-}"
-		--env "WEBHOST_MODE=${WEBHOST_MODE:-}"
 	)
 
 	echo "guest_lxc_health:: ${LXC_PROFILE}_health for VMID ${GUEST_VMID} on ${PVE_HOST}"

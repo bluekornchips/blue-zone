@@ -96,14 +96,15 @@ _run_guest() {
 	[[ "${joined}" != *"/scripts/guests/lxc/mullvad.sh"* ]]
 }
 
-@test "guest_lxc_provision_files:: bundles tailscale ahead of webhost" {
+@test "guest_lxc_provision_files:: bundles webhost without tailscale" {
 	GUEST_TYPE="lxc"
 	LXC_PROFILE="webhost"
 	GUEST_PROVISION_FILES=()
 	guest_provision_files
 	local joined
 	joined="$(printf '%s\n' "${GUEST_PROVISION_FILES[@]}")"
-	[[ "${joined}" == *"/scripts/guests/lxc/tailscale.sh"*"/scripts/guests/lxc/webhost.sh"* ]]
+	[[ "${joined}" == *"/scripts/guests/lxc/webhost.sh"* ]]
+	[[ "${joined}" != *"/scripts/guests/lxc/tailscale.sh"* ]]
 	[[ "${joined}" != *"/scripts/guests/lxc/mullvad.sh"* ]]
 }
 

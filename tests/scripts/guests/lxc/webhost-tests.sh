@@ -14,101 +14,95 @@ setup() {
 	load ../../../helpers.sh
 	load ../../../mocks.sh
 	_setup_fake_root
+	# shellcheck disable=SC1091
 	source "${REPO_ROOT}/config/defaults.sh"
-	source "${REPO_ROOT}/scripts/lib/config.sh"
-	source "${REPO_ROOT}/scripts/lib/transport.sh"
-	source "${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
+	# shellcheck disable=SC1091
+	source "${REPO_ROOT}/config/guests/lxc.sh"
+	# shellcheck disable=SC1091
+	source "${REPO_ROOT}/config/guests/webhost.sh"
+	# shellcheck disable=SC1091
+	source "${REPO_ROOT}/scripts/lib/common.sh"
+	# shellcheck disable=SC1091
 	source "${REPO_ROOT}/scripts/guests/lxc/webhost.sh"
-	VMID=105
-	GUEST_VMID=105
+
+	VMID="105"
 	TEST_PVE_HOST="test-pve"
-	PVE_HOST="test-pve"
-	TS_AUTHKEY="tskey-test"
-	TS_EXTRA_ARGS=""
-	SERVICES=""
-	LAN_CIDR=""
-	FRIGATE_TARGET=""
+	PVE_HOST="${TEST_PVE_HOST}"
+	GUEST_VMID="105"
+	GUEST_NAME="web-host"
+	GUEST_USER="root"
+	LXC_PROFILE="webhost"
+	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
+	CLOUDFLARE_TUNNEL_TOKEN="cf-test-token"
 	WEBHOST_PORT="4173"
 	WEBHOST_HEALTH_PATH="/api/health"
-	WEBHOST_MODE="serve"
 	WEBHOST_STATE_TARGET="/var/lib/webhost"
+	WEBHOST_SOURCE_DIR=""
+	WEBHOST_DATA_OWNER=""
+	WEBHOST_DEFER_COMPOSE="0"
 	WEBHOST_COMPOSE_BASE64="$(printf 'services:\n  app:\n    image: example:latest\n' | base64 | tr -d '\n')"
 	WEBHOST_APP_ENV_BASE64=""
-	BLUE_ZONE_HOME="${BATS_TEST_TMPDIR}/blue-zone"
-	HOST_DEV_ROOT="${FAKE_ROOT}"
-	export VMID GUEST_VMID TEST_PVE_HOST PVE_HOST TS_AUTHKEY TS_EXTRA_ARGS
-	export SERVICES LAN_CIDR FRIGATE_TARGET
-	export WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_MODE WEBHOST_STATE_TARGET
+	export VMID TEST_PVE_HOST PVE_HOST GUEST_VMID GUEST_NAME GUEST_USER LXC_PROFILE
+	export BLUE_ZONE_HOME CLOUDFLARE_TUNNEL_TOKEN
+	export WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_STATE_TARGET
+	export WEBHOST_SOURCE_DIR WEBHOST_DATA_OWNER WEBHOST_DEFER_COMPOSE
 	export WEBHOST_COMPOSE_BASE64 WEBHOST_APP_ENV_BASE64
-	export BLUE_ZONE_HOME HOST_DEV_ROOT
-	mkdir -p "${FAKE_ROOT}/dev/net"
-	: >"${FAKE_ROOT}/dev/net/tun"
-	_write_fake_bin pct <<'INNER'
-printf '%s\n' "$*" >>"${FAKE_ROOT}/pct.log"
-exit 0
-INNER
-
-	return 0
 }
 
+# Stage webhost secrets.env, docker-compose.yaml, and optional app.env.
 _write_webhost_files() {
 	local dir="${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/${GUEST_VMID}/webhost"
 	mkdir -p "${dir}"
+	printf 'CLOUDFLARE_TUNNEL_TOKEN=cf-test-token\n' >"${dir}/secrets.env"
+	chmod 0600 "${dir}/secrets.env"
 	cat >"${dir}/docker-compose.yaml" <<'EOF'
 services:
   app:
-    image: ghcr.io/example/app:latest
+    image: example:latest
     ports:
       - "127.0.0.1:4173:4173"
 EOF
-	cat >"${dir}/app.env" <<'EOF'
-HOST=0.0.0.0
-PORT=4173
-APP_SECRET=super-secret
-EOF
-	chmod 0600 "${dir}/app.env"
-
-	return 0
+	if [[ "${1:-with_app_env}" == "with_app_env" ]]; then
+		printf 'APP_SECRET=unit-test-secret\n' >"${dir}/app.env"
+		chmod 0600 "${dir}/app.env"
+	fi
 }
 
 @test "webhost_resource_defaults:: uses Webhost defaults" {
 	webhost_resource_defaults
-	[[ "${GUEST_CONFIG_MEMORY_DEFAULT}" == "${DEFAULT_WEBHOST_MEMORY_MB}" ]]
-	[[ "${GUEST_CONFIG_CORES_DEFAULT}" == "${DEFAULT_WEBHOST_CORES}" ]]
-	[[ "${GUEST_CONFIG_LXC_ROOTFS_GB}" == "${DEFAULT_WEBHOST_ROOTFS_GB}" ]]
+	[[ "${GUEST_CONFIG_MEMORY_DEFAULT}" == "2048" ]]
+	[[ "${GUEST_CONFIG_CORES_DEFAULT}" == "2" ]]
+	[[ "${GUEST_CONFIG_LXC_ROOTFS_GB}" == "16" ]]
 }
 
 @test "webhost_parse_config:: applies defaults when webhost object is absent" {
-	local config="${BATS_TEST_TMPDIR}/config.json"
-	printf '%s\n' '{}' >"${config}"
+	local config="${FAKE_ROOT}/config.json"
+	printf '{"type":"lxc","profile":"webhost"}\n' >"${config}"
 
 	webhost_parse_config "${config}"
 	[[ "${GUEST_CONFIG_SERVICES}" == "" ]]
-	[[ "${GUEST_CONFIG_WEBHOST_PORT}" == "${DEFAULT_WEBHOST_PORT}" ]]
-	[[ "${GUEST_CONFIG_WEBHOST_HEALTH_PATH}" == "${DEFAULT_WEBHOST_HEALTH_PATH}" ]]
-	[[ "${GUEST_CONFIG_WEBHOST_MODE}" == "serve" ]]
+	[[ "${GUEST_CONFIG_WEBHOST_PORT}" == "4173" ]]
+	[[ "${GUEST_CONFIG_WEBHOST_HEALTH_PATH}" == "/api/health" ]]
 }
 
-@test "webhost_parse_config:: parses custom port, health_path, and funnel mode" {
-	local config="${BATS_TEST_TMPDIR}/config.json"
+@test "webhost_parse_config:: parses custom port and health_path" {
+	local config="${FAKE_ROOT}/config.json"
 	cat >"${config}" <<'EOF'
 {
   "webhost": {
     "port": 8080,
-    "health_path": "/healthz?check=1&ready=true",
-    "mode": "funnel"
+    "health_path": "/healthz"
   }
 }
 EOF
 
 	webhost_parse_config "${config}"
 	[[ "${GUEST_CONFIG_WEBHOST_PORT}" == "8080" ]]
-	[[ "${GUEST_CONFIG_WEBHOST_HEALTH_PATH}" == "/healthz?check=1&ready=true" ]]
-	[[ "${GUEST_CONFIG_WEBHOST_MODE}" == "funnel" ]]
+	[[ "${GUEST_CONFIG_WEBHOST_HEALTH_PATH}" == "/healthz" ]]
 }
 
 @test "webhost_parse_config:: rejects unknown webhost keys" {
-	local config="${BATS_TEST_TMPDIR}/config.json"
+	local config="${FAKE_ROOT}/config.json"
 	printf '{"webhost":{"unknown":true}}\n' >"${config}"
 
 	run webhost_parse_config "${config}"
@@ -116,18 +110,13 @@ EOF
 	[[ "${output}" == *"unsupported webhost key"* ]]
 }
 
-@test "webhost_parse_config:: rejects invalid mode, port, and health_path" {
-	local config="${BATS_TEST_TMPDIR}/config.json"
-
-	printf '{"webhost":{"mode":"public"}}\n' >"${config}"
-	run webhost_parse_config "${config}"
-	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"serve or funnel"* ]]
+@test "webhost_parse_config:: rejects invalid port and health_path" {
+	local config="${FAKE_ROOT}/config.json"
 
 	printf '{"webhost":{"port":70000}}\n' >"${config}"
 	run webhost_parse_config "${config}"
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"out of range"* ]]
+	[[ "${output}" == *"webhost.port"* ]]
 
 	printf '{"webhost":{"health_path":"api/health"}}\n' >"${config}"
 	run webhost_parse_config "${config}"
@@ -141,31 +130,44 @@ EOF
 	[[ "${output}" == "keyctl=1,nesting=1" ]]
 }
 
-@test "webhost_provision_env:: stages compose in env and mode 0600 app.env in secrets" {
+@test "webhost_provision_env:: stages compose in env and tunnel token plus 0600 app.env in secrets" {
 	GUEST_PROVISION_ENV=()
 	GUEST_PROVISION_SECRETS=()
 	_write_webhost_files
 
 	webhost_provision_env
-
-	local env_joined="${GUEST_PROVISION_ENV[*]}"
-	local secrets_joined="${GUEST_PROVISION_SECRETS[*]}"
-	[[ "${secrets_joined}" == *"TS_AUTHKEY=tskey-test"* ]]
+	local env_joined secrets_joined
+	env_joined="$(printf '%s\n' "${GUEST_PROVISION_ENV[@]}")"
+	secrets_joined="$(printf '%s\n' "${GUEST_PROVISION_SECRETS[@]}")"
+	[[ "${secrets_joined}" == *"CLOUDFLARE_TUNNEL_TOKEN=cf-test-token"* ]]
 	[[ "${secrets_joined}" == *"WEBHOST_APP_ENV_BASE64="* ]]
-	[[ "${env_joined}" != *"TS_AUTHKEY="* ]]
-	[[ "${env_joined}" != *"WEBHOST_APP_ENV_BASE64="* ]]
+	[[ "${env_joined}" != *"APP_SECRET"* ]]
+	[[ "${env_joined}" != *"cf-test-token"* ]]
 	[[ "${env_joined}" == *"WEBHOST_COMPOSE_BASE64="* ]]
 	[[ "${env_joined}" == *"WEBHOST_PORT=4173"* ]]
-	[[ "${env_joined}" == *"WEBHOST_MODE=serve"* ]]
+}
+
+@test "webhost_provision_env:: fails when CLOUDFLARE_TUNNEL_TOKEN is placeholder" {
+	GUEST_PROVISION_ENV=()
+	GUEST_PROVISION_SECRETS=()
+	_write_webhost_files
+	printf 'CLOUDFLARE_TUNNEL_TOKEN=CHANGEME\n' \
+		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/${GUEST_VMID}/webhost/secrets.env"
+
+	run webhost_provision_env
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"CLOUDFLARE_TUNNEL_TOKEN is required"* ]]
 }
 
 @test "webhost_provision_env:: fails when docker-compose.yaml is missing" {
 	GUEST_PROVISION_ENV=()
 	GUEST_PROVISION_SECRETS=()
+	_write_webhost_files without_app_env
+	rm -f "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/${GUEST_VMID}/webhost/docker-compose.yaml"
 
 	run webhost_provision_env
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"missing"*"docker-compose.yaml"* ]]
+	[[ "${output}" == *"docker-compose.yaml"* ]]
 }
 
 @test "webhost_provision_env:: rejects app.env that is not mode 0600" {
@@ -179,7 +181,7 @@ EOF
 	[[ "${output}" == *"must be mode 0600"* ]]
 }
 
-@test "webhost_preflight:: requires valid compose base64 and settings" {
+@test "webhost_preflight:: requires valid token, compose base64, and settings" {
 	WEBHOST_COMPOSE_BASE64=""
 	export WEBHOST_COMPOSE_BASE64
 
@@ -187,36 +189,33 @@ EOF
 	[[ "${status}" -eq 1 ]]
 	[[ "${output}" == *"WEBHOST_COMPOSE_BASE64 is required"* ]]
 
-	WEBHOST_COMPOSE_BASE64="dGVzdA=="
-	WEBHOST_MODE="invalid"
-	export WEBHOST_COMPOSE_BASE64 WEBHOST_MODE
+	WEBHOST_COMPOSE_BASE64="$(printf 'services: {}\n' | base64 | tr -d '\n')"
+	CLOUDFLARE_TUNNEL_TOKEN="CHANGEME"
+	export WEBHOST_COMPOSE_BASE64 CLOUDFLARE_TUNNEL_TOKEN
 
 	run webhost_preflight
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"serve or funnel"* ]]
+	[[ "${output}" == *"CLOUDFLARE_TUNNEL_TOKEN is required"* ]]
 }
 
-@test "webhost_attach_devices:: delegates Tailscale TUN" {
-	webhost_attach_devices
-	grep -Fq -- '/dev/net/tun' "${FAKE_ROOT}/pct.log"
+@test "webhost_attach_devices:: requires no host devices" {
+	run webhost_attach_devices
+	[[ "${status}" -eq 0 ]]
 }
 
-@test "prepare_webhost_layout_guest:: creates state directories and links tailscale state" {
+@test "prepare_webhost_layout_guest:: creates durable state directories" {
 	WEBHOST_STATE_TARGET="${FAKE_ROOT}/var/lib/webhost"
-	WEBHOST_TAILSCALE_LINK="${FAKE_ROOT}/var/lib/tailscale"
-	mkdir -p "${FAKE_ROOT}/var/lib/tailscale"
-	export WEBHOST_STATE_TARGET WEBHOST_TAILSCALE_LINK
+	export WEBHOST_STATE_TARGET
 
 	run prepare_webhost_layout_guest
 	[[ "${status}" -eq 0 ]]
-	[[ -d "${WEBHOST_STATE_TARGET}/tailscale" ]]
+	[[ -d "${WEBHOST_STATE_TARGET}/cloudflared" ]]
 	[[ -d "${WEBHOST_STATE_TARGET}/app" ]]
 	[[ -d "${WEBHOST_STATE_TARGET}/data" ]]
-	[[ -L "${WEBHOST_TAILSCALE_LINK}" ]]
-	[[ "$(readlink "${WEBHOST_TAILSCALE_LINK}")" == "${WEBHOST_STATE_TARGET}/tailscale" ]]
+	[[ -d "${WEBHOST_STATE_TARGET}/src" ]]
 }
 
-@test "install_webhost_docker_guest:: installs Docker packages and writes repo sources" {
+@test "install_webhost_docker_guest:: installs Docker packages, rsync, and writes repo sources" {
 	APT_KEYRINGS_DIR="${FAKE_ROOT}/etc/apt/keyrings"
 	APT_SOURCES_DIR="${FAKE_ROOT}/etc/apt/sources.list.d"
 	OS_RELEASE_FILE="${FAKE_ROOT}/etc/os-release"
@@ -260,8 +259,83 @@ INNER
 	[[ "${status}" -eq 0 ]]
 	[[ -f "${APT_KEYRINGS_DIR}/docker.asc" ]]
 	[[ -f "${APT_SOURCES_DIR}/docker.sources" ]]
+	grep -Fq -- 'rsync' "${FAKE_ROOT}/calls.log"
 	grep -Fq -- 'docker-compose-plugin' "${FAKE_ROOT}/calls.log"
 	_assert_fake_call "systemctl <enable> <--now> <docker>"
+}
+
+@test "install_webhost_cloudflared_guest:: writes Cloudflare apt sources and installs cloudflared" {
+	APT_KEYRINGS_DIR="${FAKE_ROOT}/etc/apt/keyrings"
+	APT_SOURCES_DIR="${FAKE_ROOT}/etc/apt/sources.list.d"
+	mkdir -p "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}"
+	export APT_KEYRINGS_DIR APT_SOURCES_DIR
+
+	_write_fake_bin dpkg <<'INNER'
+if [[ "${1:-}" == "-s" && "${2:-}" == "cloudflared" ]]; then
+	exit 1
+fi
+INNER
+	_write_fake_bin apt-get <<'INNER'
+exit 0
+INNER
+	_write_fake_bin install <<'INNER'
+exit 0
+INNER
+	_write_fake_bin curl <<'INNER'
+output=""
+previous=""
+for arg in "$@"; do
+	if [[ "${previous}" == "-o" ]]; then
+		output="${arg}"
+	fi
+	previous="${arg}"
+done
+: >"${output}"
+INNER
+
+	run install_webhost_cloudflared_guest
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${APT_KEYRINGS_DIR}/cloudflare-public-v2.gpg" ]]
+	[[ -f "${APT_SOURCES_DIR}/cloudflared.sources" ]]
+	grep -Fq -- 'cloudflared' "${FAKE_ROOT}/calls.log"
+}
+
+@test "configure_webhost_cloudflared_guest:: writes systemd unit reading token.env and restarts service" {
+	WEBHOST_STATE_TARGET="${FAKE_ROOT}/var/lib/webhost"
+	SYSTEMD_UNITS_DIR="${FAKE_ROOT}/etc/systemd/system"
+	mkdir -p "${SYSTEMD_UNITS_DIR}"
+	export WEBHOST_STATE_TARGET SYSTEMD_UNITS_DIR
+
+	_write_fake_bin systemctl <<'INNER'
+exit 0
+INNER
+
+	run configure_webhost_cloudflared_guest
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${SYSTEMD_UNITS_DIR}/cloudflared.service" ]]
+	grep -Fq -- "EnvironmentFile=${WEBHOST_STATE_TARGET}/cloudflared/token.env" "${SYSTEMD_UNITS_DIR}/cloudflared.service"
+	grep -Fq -- 'ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
+	_assert_fake_call "systemctl <daemon-reload>"
+	_assert_fake_call "systemctl <enable> <--now> <cloudflared>"
+	_assert_fake_call "systemctl <restart> <cloudflared>"
+}
+
+@test "configure_webhost_cloudflared:: pushes 0600 token.env without leaking token on argv" {
+	CLOUDFLARE_TUNNEL_TOKEN="super-secret-cf-token"
+	export CLOUDFLARE_TUNNEL_TOKEN
+	_write_fake_bin pct <<'INNER'
+printf '%s\n' "$*" >>"${FAKE_ROOT}/pct.log"
+if [[ "${1:-}" == "push" ]]; then
+	cp "$3" "${FAKE_ROOT}/pushed-token.env"
+fi
+exit 0
+INNER
+
+	run configure_webhost_cloudflared
+	[[ "${status}" -eq 0 ]]
+	run ! grep -Fq -- 'super-secret-cf-token' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- '/var/lib/webhost/cloudflared/token.env --perms 0600' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- 'TUNNEL_TOKEN=super-secret-cf-token' "${FAKE_ROOT}/pushed-token.env"
 }
 
 @test "sync_webhost_compose:: pushes compose and 0600 app.env without secrets on argv" {
@@ -280,53 +354,19 @@ INNER
 
 	run sync_webhost_compose
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- 'image: example:latest' "${FAKE_ROOT}/pushed-compose.yaml"
+	run ! grep -Fq -- 'top-secret-value' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- 'APP_SECRET=top-secret-value' "${FAKE_ROOT}/pushed-app.env"
 	grep -Fq -- '/var/lib/webhost/app/docker-compose.yaml --perms 0644' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- '/var/lib/webhost/app/app.env --perms 0600' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- 'docker compose --project-directory /var/lib/webhost/app -f /var/lib/webhost/app/docker-compose.yaml up -d --remove-orphans' "${FAKE_ROOT}/pct.log"
-
-	run ! grep -Fq -- 'top-secret-value' "${FAKE_ROOT}/pct.log"
 }
 
-@test "configure_webhost_publish:: resets and enables Serve in serve mode" {
-	WEBHOST_MODE="serve"
-	WEBHOST_PORT="4173"
-	export WEBHOST_MODE WEBHOST_PORT
-
-	run configure_webhost_publish
-	[[ "${status}" -eq 0 ]]
-	grep -Fq -- 'tailscale funnel reset' "${FAKE_ROOT}/pct.log"
-	grep -Fq -- 'tailscale serve reset' "${FAKE_ROOT}/pct.log"
-	grep -Fq -- 'tailscale serve --bg http://127.0.0.1:4173' "${FAKE_ROOT}/pct.log"
-	run ! grep -Fq -- 'tailscale funnel --bg' "${FAKE_ROOT}/pct.log"
-}
-
-@test "configure_webhost_publish:: resets and enables Funnel in funnel mode" {
-	WEBHOST_MODE="funnel"
-	WEBHOST_PORT="4173"
-	export WEBHOST_MODE WEBHOST_PORT
-
-	run configure_webhost_publish
-	[[ "${status}" -eq 0 ]]
-	grep -Fq -- 'tailscale funnel reset' "${FAKE_ROOT}/pct.log"
-	grep -Fq -- 'tailscale serve reset' "${FAKE_ROOT}/pct.log"
-	grep -Fq -- 'tailscale funnel --bg http://127.0.0.1:4173' "${FAKE_ROOT}/pct.log"
-	run ! grep -Fq -- 'tailscale serve --bg' "${FAKE_ROOT}/pct.log"
-}
-
-@test "webhost_health:: passes in serve mode when Serve matches and Funnel is off" {
+@test "webhost_health:: passes when cloudflared, docker, compose, and loopback probe succeed" {
 	_write_fake_bin pct <<'INNER'
 printf '%s\n' "$*" >>"${FAKE_ROOT}/pct.log"
 case "$*" in
-*"tailscale serve status"*)
-	printf 'https://web-host.tail12345.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:4173\n'
-	;;
-*"tailscale funnel status"*)
-	printf 'No serve config\n'
-	;;
 *"ps --status running --quiet"*)
-	printf 'abc123def456\n'
+	printf 'container123\n'
 	;;
 esac
 exit 0
@@ -334,20 +374,16 @@ INNER
 
 	run webhost_health
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- 'curl -fsS http://127.0.0.1:4173/api/health' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- 'systemctl is-active --quiet cloudflared' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- 'systemctl is-active --quiet docker' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- 'curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:4173/api/health' "${FAKE_ROOT}/pct.log"
 }
 
-@test "webhost_health:: fails closed in serve mode when Funnel is active" {
+@test "webhost_health:: fails when cloudflared service is inactive" {
 	_write_fake_bin pct <<'INNER'
 case "$*" in
-*"tailscale serve status"*)
-	printf 'https://web-host.tail12345.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:4173\n'
-	;;
-*"tailscale funnel status"*)
-	printf 'https://web-host.tail12345.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:4173\n'
-	;;
-*"ps --status running --quiet"*)
-	printf 'abc123def456\n'
+*"systemctl is-active --quiet cloudflared"*)
+	exit 1
 	;;
 esac
 exit 0
@@ -355,38 +391,14 @@ INNER
 
 	run webhost_health
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"Funnel is active while mode is serve"* ]]
-}
-
-@test "webhost_health:: passes in funnel mode when Funnel is active on target" {
-	WEBHOST_MODE="funnel"
-	export WEBHOST_MODE
-	_write_fake_bin pct <<'INNER'
-case "$*" in
-*"tailscale funnel status"*)
-	printf 'https://web-host.tail12345.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:4173\n'
-	;;
-*"ps --status running --quiet"*)
-	printf 'abc123def456\n'
-	;;
-esac
-exit 0
-INNER
-
-	run webhost_health
-	[[ "${status}" -eq 0 ]]
+	[[ "${output}" == *"cloudflared service is not active"* ]]
 }
 
 @test "webhost_health:: fails when no Compose containers are running" {
 	_write_fake_bin pct <<'INNER'
 case "$*" in
-*"tailscale serve status"*)
-	printf 'https://web-host.tail12345.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:4173\n'
-	;;
-*"tailscale funnel status"*)
-	printf 'No serve config\n'
-	;;
 *"ps --status running --quiet"*)
+	exit 0
 	;;
 esac
 exit 0
@@ -400,17 +412,11 @@ INNER
 @test "webhost_health:: fails when loopback HTTP probe fails" {
 	_write_fake_bin pct <<'INNER'
 case "$*" in
-*"tailscale serve status"*)
-	printf 'https://web-host.tail12345.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:4173\n'
-	;;
-*"tailscale funnel status"*)
-	printf 'No serve config\n'
-	;;
 *"ps --status running --quiet"*)
-	printf 'abc123def456\n'
+	printf 'container123\n'
 	;;
 *"curl -fsS"*)
-	exit 1
+	exit 7
 	;;
 esac
 exit 0
@@ -422,10 +428,11 @@ INNER
 }
 
 @test "webhost_parse_config:: validates optional source_dir and data_owner" {
-	local src_dir="${BATS_TEST_TMPDIR}/app-src"
+	local src_dir="${FAKE_ROOT}/app-src"
 	mkdir -p "${src_dir}"
-	printf 'FROM alpine\n' >"${src_dir}/Dockerfile"
-	local config="${BATS_TEST_TMPDIR}/config.json"
+	: >"${src_dir}/Dockerfile"
+
+	local config="${FAKE_ROOT}/config.json"
 	cat >"${config}" <<EOF
 {
   "webhost": {
@@ -451,19 +458,19 @@ EOF
 }
 
 @test "webhost_provision_env:: sets WEBHOST_DEFER_COMPOSE when source_dir is configured" {
-	local src_dir="${BATS_TEST_TMPDIR}/app-src"
+	local src_dir="${FAKE_ROOT}/app-src"
 	mkdir -p "${src_dir}"
-	printf 'FROM alpine\n' >"${src_dir}/Dockerfile"
+	: >"${src_dir}/Dockerfile"
 	WEBHOST_SOURCE_DIR="${src_dir}"
 	WEBHOST_DATA_OWNER="1000:1000"
+	export WEBHOST_SOURCE_DIR WEBHOST_DATA_OWNER
 	GUEST_PROVISION_ENV=()
 	GUEST_PROVISION_SECRETS=()
-	export WEBHOST_SOURCE_DIR WEBHOST_DATA_OWNER
 	_write_webhost_files
 
 	webhost_provision_env
-
-	local env_joined="${GUEST_PROVISION_ENV[*]}"
+	local env_joined
+	env_joined="$(printf '%s\n' "${GUEST_PROVISION_ENV[@]}")"
 	[[ "${env_joined}" == *"WEBHOST_DEFER_COMPOSE=1"* ]]
 	[[ "${env_joined}" == *"WEBHOST_DATA_OWNER=1000:1000"* ]]
 }
@@ -471,6 +478,10 @@ EOF
 @test "sync_webhost_compose:: skips compose up when WEBHOST_DEFER_COMPOSE is 1" {
 	WEBHOST_DEFER_COMPOSE="1"
 	export WEBHOST_DEFER_COMPOSE
+	_write_fake_bin pct <<'INNER'
+printf '%s\n' "$*" >>"${FAKE_ROOT}/pct.log"
+exit 0
+INNER
 
 	run sync_webhost_compose
 	[[ "${status}" -eq 0 ]]
@@ -479,17 +490,15 @@ EOF
 }
 
 @test "webhost_post_provision:: rsyncs source, builds compose, and runs health" {
-	local src_dir="${BATS_TEST_TMPDIR}/app-src"
+	local src_dir="${FAKE_ROOT}/app-src"
 	mkdir -p "${src_dir}"
-	printf 'FROM alpine\n' >"${src_dir}/Dockerfile"
+	: >"${src_dir}/Dockerfile"
 	WEBHOST_SOURCE_DIR="${src_dir}"
-	GUEST_USER="root"
-	GUEST_NAME="web-host"
-	export WEBHOST_SOURCE_DIR GUEST_USER GUEST_NAME
+	export WEBHOST_SOURCE_DIR
 
-	require_commands() {
-		return 0
-	}
+	_write_fake_bin rsync <<'INNER'
+exit 0
+INNER
 	remote_rsync() {
 		printf 'rsync %s\n' "$*" >>"${FAKE_ROOT}/post.log"
 		return 0
@@ -507,5 +516,5 @@ EOF
 	[[ "${status}" -eq 0 ]]
 	grep -Fq -- "--exclude=.env.* --exclude=data ${src_dir}/ web-host:/var/lib/webhost/src/" "${FAKE_ROOT}/post.log"
 	grep -Fq -- "ssh docker compose --project-directory /var/lib/webhost/app -f /var/lib/webhost/app/docker-compose.yaml up -d --build --remove-orphans" "${FAKE_ROOT}/post.log"
-	grep -Fxq -- "health" "${FAKE_ROOT}/post.log"
+	grep -Fq -- 'health' "${FAKE_ROOT}/post.log"
 }

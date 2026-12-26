@@ -13,7 +13,6 @@
   "state_path": "/var/lib/blue-zone/guests/105/webhost",
   "webhost": {
     "port": 4173,
-    "health_path": "/api/health",
-    "mode": "serve"
+    "health_path": "/api/health"
   }
 }

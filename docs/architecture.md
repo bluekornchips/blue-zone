@@ -113,8 +113,8 @@ A profile needs `scripts/guests/lxc/<profile>.sh`, a
 provision basename. That module owns resource defaults, optional config
 parse, mount target, preflight, device attach, bootstrap, and health hooks.
 Provision bundles the selected profile module plus the shared provision
-scripts. Mullvad and webhost also bundle the Tailscale module because both
-compose that profile.
+scripts. Mullvad also bundles the Tailscale module because it composes that
+profile.
 
 The CT root on configured guest storage, examples use `local-lvm`, is disposable.
 Durable state lives only on a host bind mount under
@@ -123,9 +123,9 @@ Durable state lives only on a host bind mount under
 - LM Studio mounts to `/root/.lmstudio`
 - Tailscale and Mullvad mount to `/var/lib/tailscale`
 - Syncthing mounts to `/var/lib/syncthing`
-- Webhost mounts to `/var/lib/webhost`, symlinks `/var/lib/tailscale` to
-  `/var/lib/webhost/tailscale`, and keeps Compose files and durable app volumes
-  under `app` and `data`
+- Webhost mounts to `/var/lib/webhost`, stores the mode `0600` Cloudflare Tunnel
+  token under `cloudflared/token.env`, and keeps Compose files and durable app
+  volumes under `app` and `data`
 
 Preflight validates profile, bridge, ostemplate, rootfs size, static network,
 state path prefix, and required host devices. LM Studio requires an active host

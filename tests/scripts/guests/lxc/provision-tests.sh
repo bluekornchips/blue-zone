@@ -171,12 +171,6 @@ _run_provision() {
 
 	_load_default_values
 	local profile_files=("${REPO_ROOT}/scripts/guests/lxc/${LXC_PROFILE}.sh")
-	if [[ "${LXC_PROFILE}" == "webhost" ]]; then
-		profile_files=(
-			"${REPO_ROOT}/scripts/guests/lxc/tailscale.sh"
-			"${REPO_ROOT}/scripts/guests/lxc/webhost.sh"
-		)
-	fi
 
 	run env \
 		PATH="${FAKE_ROOT}/bin:${PATH}" \
@@ -201,7 +195,7 @@ _run_provision() {
 		WEBHOST_APP_ENV_BASE64="${WEBHOST_APP_ENV_BASE64:-}" \
 		WEBHOST_PORT="${WEBHOST_PORT:-}" \
 		WEBHOST_HEALTH_PATH="${WEBHOST_HEALTH_PATH:-}" \
-		WEBHOST_MODE="${WEBHOST_MODE:-}" \
+		CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}" \
 		PCT_QUERY_ERROR_ID="${PCT_QUERY_ERROR_ID:-}" \
 		PCT_EXEC_FAIL_MATCH="${PCT_EXEC_FAIL_MATCH:-}" \
 		PCT_FAIL_START="${PCT_FAIL_START:-}" \
@@ -621,18 +615,17 @@ EOF
 	CORES=2
 	LXC_ROOTFS_GB=16
 	STATIC_IP="203.0.113.55/24"
-	TS_EXTRA_ARGS=""
+	CLOUDFLARE_TUNNEL_TOKEN="cf-test-token"
 	WEBHOST_COMPOSE_BASE64="$(printf 'services:\n  app:\n    image: example:latest\n' | base64 | tr -d '\n')"
 	WEBHOST_PORT=4173
 	WEBHOST_HEALTH_PATH="/api/health"
-	WEBHOST_MODE="serve"
-	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES LXC_ROOTFS_GB STATIC_IP TS_EXTRA_ARGS
-	export WEBHOST_COMPOSE_BASE64 WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_MODE
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES LXC_ROOTFS_GB STATIC_IP CLOUDFLARE_TUNNEL_TOKEN
+	export WEBHOST_COMPOSE_BASE64 WEBHOST_PORT WEBHOST_HEALTH_PATH
 
 	_run_provision 105
 	[[ "${status}" -eq 0 ]]
 	_assert_fake_call "pct <create> <105>"
-	_assert_fake_call "pct <set> <105> <--dev0> </dev/net/tun>"
+	_assert_no_fake_call "pct <set> <105> <--dev0> </dev/net/tun>"
 	grep -Fq -- "features: keyctl=1,nesting=1" "${CONF_DIR}/105.config"
 	grep -Fq -- "mp0: ${LXC_STATE_PATH},mp=/var/lib/webhost" "${CONF_DIR}/105.config"
 	grep -Fq -- "unprivileged: 1" "${CONF_DIR}/105.config"
@@ -645,14 +638,13 @@ EOF
 	MEMORY_MB=2048
 	CORES=2
 	STATIC_IP="203.0.113.55/24"
-	TS_EXTRA_ARGS=""
+	CLOUDFLARE_TUNNEL_TOKEN="cf-test-token"
 	WEBHOST_COMPOSE_BASE64="$(printf 'services:\n  app:\n    image: example:latest\n' | base64 | tr -d '\n')"
 	WEBHOST_PORT=4173
 	WEBHOST_HEALTH_PATH="/api/health"
-	WEBHOST_MODE="serve"
-	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP TS_EXTRA_ARGS
-	export WEBHOST_COMPOSE_BASE64 WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_MODE
-	_mark_bootstrap_done root_ssh webhost_layout webhost_tailscale_apt webhost_docker webhost_tailscale_up
+	export LXC_PROFILE LXC_STATE_PATH MEMORY_MB CORES STATIC_IP CLOUDFLARE_TUNNEL_TOKEN
+	export WEBHOST_COMPOSE_BASE64 WEBHOST_PORT WEBHOST_HEALTH_PATH
+	_mark_bootstrap_done root_ssh webhost_layout webhost_docker webhost_cloudflared_apt
 	cat >"${CONF_DIR}/105.config" <<EOF
 hostname: test-guest
 tags: blue-zone

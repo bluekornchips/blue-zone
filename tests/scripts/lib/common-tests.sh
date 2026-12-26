@@ -277,7 +277,7 @@ EOF
 	# shellcheck disable=SC2031
 	mkdir -p "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/webhost"
 	# shellcheck disable=SC2031
-	printf 'TS_AUTHKEY=tskey-webhost\n' \
+	printf 'CLOUDFLARE_TUNNEL_TOKEN=cf-test-token\n' \
 		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/webhost/secrets.env"
 	chmod 0600 "${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/100/webhost/secrets.env"
 
@@ -287,14 +287,13 @@ EOF
 	[[ "${CORES}" == "2" ]]
 	[[ "${LXC_ROOTFS_GB}" == "16" ]]
 	[[ "${LXC_STATE_PATH}" == "/var/lib/blue-zone/guests/100/webhost" ]]
-	[[ "${TS_AUTHKEY}" == "tskey-webhost" ]]
+	[[ "${CLOUDFLARE_TUNNEL_TOKEN}" == "cf-test-token" ]]
 	[[ "${SERVICES}" == "" ]]
 	[[ "${WEBHOST_PORT}" == "4173" ]]
 	[[ "${WEBHOST_HEALTH_PATH}" == "/api/health" ]]
-	[[ "${WEBHOST_MODE}" == "serve" ]]
 }
 
-@test "load_guest_config:: loads custom webhost port, health_path, and funnel mode" {
+@test "load_guest_config:: loads custom webhost port and health_path" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "lxc",
@@ -305,8 +304,7 @@ EOF
   "gateway": "203.0.113.1",
   "webhost": {
     "port": 8080,
-    "health_path": "/healthz",
-    "mode": "funnel"
+    "health_path": "/healthz"
   }
 }
 EOF
@@ -314,10 +312,9 @@ EOF
 	load_guest_config test-pve 100
 	[[ "${WEBHOST_PORT}" == "8080" ]]
 	[[ "${WEBHOST_HEALTH_PATH}" == "/healthz" ]]
-	[[ "${WEBHOST_MODE}" == "funnel" ]]
 }
 
-@test "load_guest_config:: rejects invalid webhost mode" {
+@test "load_guest_config:: rejects unsupported webhost key" {
 	cat >"${LOCAL_CONFIG_FILE}" <<'EOF'
 {
   "type": "lxc",
@@ -334,7 +331,7 @@ EOF
 
 	run load_guest_config test-pve 100
 	[[ "${status}" -eq 1 ]]
-	[[ "${output}" == *"serve or funnel"* ]]
+	[[ "${output}" == *"unsupported webhost key"* ]]
 }
 
 @test "load_guest_config:: defaults exit to false and skips frigate when absent" {
