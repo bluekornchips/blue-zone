@@ -25,6 +25,9 @@ CLEANUP_JOURNAL=()
 #
 # Side Effects:
 # - Appends to CLEANUP_JOURNAL for LIFO undo on failure
+#
+# Returns:
+# - 0 always
 journal_record() {
 	CLEANUP_JOURNAL+=("$1")
 
@@ -85,6 +88,12 @@ cleanup_journal_guest() {
 #
 # Inputs:
 # - $1: journal token
+#
+# Side Effects:
+# - Removes or destroys the journaled resource when ownership checks pass
+#
+# Returns:
+# - 0 always
 cleanup_journal_entry() {
 	local entry="$1"
 
@@ -133,6 +142,12 @@ cleanup_journal_entry() {
 }
 
 # Walk the cleanup journal newest-first and undo created resources.
+#
+# Side Effects:
+# - Undoes every entry in CLEANUP_JOURNAL and removes any partial image download
+#
+# Returns:
+# - 0 always
 cleanup_created_resources() {
 	local i
 	for ((i = ${#CLEANUP_JOURNAL[@]} - 1; i >= 0; i--)); do
@@ -159,5 +174,6 @@ cleanup_on_exit() {
 	if [[ "${status}" -ne 0 ]]; then
 		cleanup_created_resources
 	fi
+
 	return "${status}"
 }

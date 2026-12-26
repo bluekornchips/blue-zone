@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Provision and destroy managed Proxmox guests.
-# Uses workstation guest config under ~/.config/blue-zone/guests/.
+# Uses workstation guest config under ~/.config/blue-zone/hosts/<pve_alias>/guests/.
 # Type hooks live in scripts/guests/{debian,lxc,opnsense}.sh.
 #
 
@@ -31,6 +31,13 @@ guest_type_call() {
 }
 
 # Print shared then type-specific dry-run lines for provision.
+#
+# Outputs:
+# - Shared and type-specific dry-run notes on stdout
+#
+# Returns:
+# - 0 when the type hook succeeds
+# - 1 otherwise
 guest_dry_run_notes() {
 	echo "run_guest:: dry-run; type ${GUEST_TYPE}, template ${GUEST_TEMPLATE}, guest ${GUEST_NAME}"
 	echo "run_guest:: dry-run; memory ${MEMORY_MB} MB, cores ${CORES}"
@@ -100,6 +107,13 @@ guest_upload_provision_secrets() {
 }
 
 # Build the type-specific remote provision file list into GUEST_PROVISION_FILES.
+#
+# Side Effects:
+# - Sets GUEST_PROVISION_FILES
+#
+# Returns:
+# - 0 when the type hook succeeds
+# - 1 otherwise
 guest_provision_files() {
 	GUEST_PROVISION_FILES=(
 		"${DEFAULT_VALUES_FILES[@]}"
@@ -112,6 +126,10 @@ guest_provision_files() {
 
 # Run type-specific safety gates before a force destroy.
 # Only types that define guest_<type>_force_preflight participate.
+#
+# Returns:
+# - 0 when no hook exists or the hook succeeds
+# - 1 when the hook fails
 guest_force_preflight() {
 	local fn="guest_${GUEST_TYPE}_force_preflight"
 

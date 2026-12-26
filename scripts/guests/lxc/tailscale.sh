@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
 # Tailscale LXC profile helpers. Bundled with scripts/guests/lxc/provision.sh.
-# Hook set: tailscale_set_mount_target, tailscale_preflight,
-# tailscale_attach_devices, tailscale_bootstrap.
+# Hook set: tailscale_resource_defaults, tailscale_parse_config,
+# tailscale_set_mount_target, tailscale_prepare_state, tailscale_provision_env,
+# tailscale_preflight, tailscale_attach_devices, tailscale_bootstrap,
+# tailscale_health.
 #
 
 TS_AUTHKEY="${TS_AUTHKEY:-}"
@@ -15,6 +17,12 @@ APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
 
 # Set workstation parse defaults for memory, cores, and rootfs.
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_MEMORY_DEFAULT, GUEST_CONFIG_CORES_DEFAULT, and GUEST_CONFIG_LXC_ROOTFS_GB
+#
+# Returns:
+# - 0 always
 tailscale_resource_defaults() {
 	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_TAILSCALE_LXC_MEMORY_MB}"
 	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_TAILSCALE_LXC_CORES}"
@@ -97,6 +105,14 @@ tailscale_parse_config() {
 # Matches a bare name or a name with a colon suffix, such as frigate:100.
 # Stays local to this module because the remote provision bundle ships without
 # scripts/lib/validate.sh.
+#
+# Inputs:
+# - $1: comma-separated services string
+# - $2: service name to match
+#
+# Returns:
+# - 0 when the service is present
+# - 1 otherwise
 _tailscale_has_service() {
 	local services="$1"
 	local want="$2"

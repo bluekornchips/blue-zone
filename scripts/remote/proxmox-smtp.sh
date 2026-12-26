@@ -4,6 +4,17 @@
 # Runs on the node via run-script. Sources SECRETS_FILE then deletes it.
 #
 
+# Checks that a named variable is set and not empty.
+#
+# Inputs:
+# - $1: variable name
+#
+# Side Effects:
+# - Writes a missing variable message to stderr
+#
+# Returns:
+# - 0 when the variable is set
+# - 1 otherwise
 require_var() {
 	local name="$1"
 
@@ -16,6 +27,16 @@ require_var() {
 }
 
 # Load SECRETS_FILE into the environment and remove the file.
+#
+# Reads environment:
+# - SECRETS_FILE
+#
+# Side Effects:
+# - Exports variables from SECRETS_FILE and removes SECRETS_FILE
+#
+# Returns:
+# - 0 when SECRETS_FILE is loaded and removed
+# - 1 otherwise
 load_secrets() {
 	if [[ -z "${SECRETS_FILE:-}" || ! -f "${SECRETS_FILE}" ]]; then
 		echo "proxmox-smtp:: SECRETS_FILE is required" >&2

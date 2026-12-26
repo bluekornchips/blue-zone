@@ -1,5 +1,7 @@
-[
-  "/var/lib/webhost/data",
-  "/var/lib/webhost/app/docker-compose.yaml",
-  "/var/lib/webhost/cloudflared"
-]
+{
+  "paths": [
+    "/var/lib/webhost/data",
+    "/var/lib/webhost/app/docker-compose.yaml",
+    "/var/lib/webhost/cloudflared"
+  ]
+}

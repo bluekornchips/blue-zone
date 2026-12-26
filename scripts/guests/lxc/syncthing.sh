@@ -15,6 +15,12 @@ SYNCTHING_GUI_USER="${SYNCTHING_GUI_USER:-${DEFAULT_SYNCTHING_GUI_USER}}"
 SYNCTHING_SYSTEMD_DIR="${SYNCTHING_SYSTEMD_DIR:-/etc/systemd/system}"
 
 # Set workstation parse defaults for memory, cores, and rootfs.
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_MEMORY_DEFAULT, GUEST_CONFIG_CORES_DEFAULT, and GUEST_CONFIG_LXC_ROOTFS_GB
+#
+# Returns:
+# - 0 always
 syncthing_resource_defaults() {
 	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_SYNCTHING_MEMORY_MB}"
 	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_SYNCTHING_CORES}"
@@ -279,6 +285,17 @@ configure_syncthing_gui_guest() {
 }
 
 # Install Syncthing, configure remote GUI auth, and start the service.
+#
+# Reads environment:
+# - SYNCTHING_HOME, SYNCTHING_SYSTEMD_DIR, SYNCTHING_GUI_PASSWORD
+# - SYNCTHING_GUI_ADDRESS, SYNCTHING_GUI_USER
+#
+# Side Effects:
+# - Installs Syncthing packages, system user, config.xml, and syncthing.service
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
 install_syncthing_guest() {
 	# Defaults live here too: bootstrap runs this via declare -f inside the CT.
 	local home_dir="${SYNCTHING_HOME:-/var/lib/syncthing}"

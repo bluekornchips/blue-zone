@@ -33,6 +33,15 @@ pve_write_file() {
 }
 
 # Best-effort remove of a remote temp secrets file created by this module.
+#
+# Inputs:
+# - $1: remote file path to remove
+#
+# Side Effects:
+# - Removes the remote file over SSH
+#
+# Returns:
+# - 0 always
 pve_remove_remote_secrets() {
 	local remote_path="$1"
 	local remote_q=""

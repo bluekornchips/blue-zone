@@ -106,7 +106,9 @@ validate_config() {
 # - 1 when the temp file cannot be written
 write_key_config() {
 	SHODAN_KEY_CONFIG="$(mktemp "${TMPDIR:-/tmp}/blue-zone-shodan.XXXXXX")" || return 1
+	chmod 0600 "${SHODAN_KEY_CONFIG}" || return 1
 	printf 'data-urlencode = "key=%s"\n' "${SHODAN_API_KEY}" >"${SHODAN_KEY_CONFIG}" || return 1
+
 	return 0
 }
 
@@ -123,6 +125,8 @@ detect_public_ip() {
 		--connect-timeout 5 \
 		--max-time 10 \
 		"${PUBLIC_IP_URL}"
+
+	return $?
 }
 
 # Query a Shodan GET endpoint with the key from SHODAN_KEY_CONFIG.
@@ -305,6 +309,7 @@ wait_for_scan() {
 	done
 
 	echo "wait_for_scan:: scan did not finish within $((SCAN_POLL_SECONDS * SCAN_MAX_POLLS)) seconds" >&2
+
 	return 1
 }
 

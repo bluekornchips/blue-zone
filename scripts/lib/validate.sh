@@ -360,6 +360,17 @@ validate_lxc_profile() {
 }
 
 # Persistent LXC bind path must live under the guest-scoped state root.
+#
+# Inputs:
+# - $1: guest VMID
+# - $2: state path to check
+#
+# Reads environment:
+# - DEFAULT_LXC_STATE_ROOT
+#
+# Returns:
+# - 0 when the path is under the guest state root
+# - 1 otherwise
 validate_lxc_state_path() {
 	local vmid="$1"
 	local path="$2"

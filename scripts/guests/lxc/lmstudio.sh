@@ -7,6 +7,12 @@
 NVIDIA_DEVICES=()
 
 # Set workstation parse defaults for memory, cores, and rootfs.
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_MEMORY_DEFAULT, GUEST_CONFIG_CORES_DEFAULT, and GUEST_CONFIG_LXC_ROOTFS_GB
+#
+# Returns:
+# - 0 always
 lmstudio_resource_defaults() {
 	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_LMSTUDIO_MEMORY_MB}"
 	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_LMSTUDIO_CORES}"
@@ -44,6 +50,9 @@ lmstudio_prepare_state() {
 }
 
 # Append lmstudio-only KEY=VAL entries to GUEST_PROVISION_ENV on the workstation.
+#
+# Returns:
+# - 0 always
 lmstudio_provision_env() {
 	return 0
 }
@@ -329,6 +338,17 @@ EOF
 }
 
 # Install llmster, update the llama.cpp runtime, and start the LAN-reachable API.
+#
+# Reads environment:
+# - LMSTUDIO_HOME, LMSTUDIO_SYSTEMD_DIR, LMSTUDIO_BIND, STATIC_IP
+# - LMSTUDIO_PORT, LMSTUDIO_INSTALL_SHA256
+#
+# Side Effects:
+# - Installs packages, llmster, and lmstudio.service, then starts the service
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
 install_lmstudio_guest() {
 	export DEBIAN_FRONTEND=noninteractive
 	local lmstudio_home="${LMSTUDIO_HOME:-/root/.lmstudio}"
@@ -379,6 +399,12 @@ host_nvidia_driver_version() {
 }
 
 # Install NVIDIA userspace matching the host driver into the CT.
+#
+# Side Effects:
+# - Runs install_nvidia_userspace_guest inside the CT
+#
+# Returns:
+# - Status of the pct exec call
 install_nvidia_userspace() {
 	local driver_version
 	driver_version="$(host_nvidia_driver_version)" || return 1

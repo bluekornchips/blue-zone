@@ -233,6 +233,12 @@ confirm_overwrite() {
 # - $1: guest destination path
 # - $2: backup path when an existing file was replaced, or empty for new files
 # - $3: optional hook; use sysctl to re-apply the drop-in after restore
+#
+# Side Effects:
+# - Appends a record to INSTALL_PUBLISH_RECORDS
+#
+# Returns:
+# - 0 always
 install_record_publish() {
 	local destination="$1"
 	local backup="${2:-}"
@@ -244,6 +250,18 @@ install_record_publish() {
 }
 
 # Undo one published destination. sysctl hooks reload the restored drop-in.
+#
+# Inputs:
+# - $1: guest destination path
+# - $2: backup path or empty
+# - $3: hook name or empty
+#
+# Side Effects:
+# - Restores the backup or removes the destination on the guest
+#
+# Returns:
+# - 0 when the destination is restored or removed
+# - 1 on SSH failure
 _rollback_one_publish() {
 	local destination="$1"
 	local backup="$2"
@@ -270,6 +288,12 @@ _rollback_one_publish() {
 }
 
 # Restore files published earlier in this install run, newest first.
+#
+# Side Effects:
+# - Rolls back each entry in INSTALL_PUBLISH_RECORDS and clears the array
+#
+# Returns:
+# - 0 always
 rollback_install_publishes() {
 	local index
 	for ((index = ${#INSTALL_PUBLISH_RECORDS[@]} - 1; index >= 0; index--)); do
@@ -310,9 +334,12 @@ remove_install_stage() {
 # - $3: human-readable source label for logs
 # - $4: optional hook; sysctl loads the drop-in after publish
 #
-# Safety:
-# - Backs up an existing destination before replace
-# - On sysctl load failure, restores immediately and does not journal
+# Side Effects:
+# - Backs up an existing destination before replace and records the publish
+#
+# Returns:
+# - 0 when the file is published
+# - 1 on failure or declined overwrite
 publish_staged_file() {
 	local staged="$1"
 	local destination="$2"
@@ -368,6 +395,13 @@ publish_staged_file() {
 # - $2: guest destination path
 # - $3: human-readable source label
 # - $4: optional hook passed to publish_staged_file
+#
+# Side Effects:
+# - Uploads a temp file on the guest and publishes it to the destination
+#
+# Returns:
+# - 0 when the file is staged and published
+# - 1 otherwise
 publish_local_file() {
 	local local_source="$1"
 	local destination="$2"
@@ -463,6 +497,17 @@ copy_file() {
 # guest at the matching relative path below /opt/blue-zone/data/<name>/.
 # Uses the same journaled publisher as tracked assets so mid-run failure
 # can restore earlier override destinations.
+#
+# Inputs:
+# - $1: service name
+# - $2: guest VMID
+#
+# Side Effects:
+# - Copies each local override file onto the guest
+#
+# Returns:
+# - 0 when no override directory exists or all files copy
+# - 1 on failure
 copy_local_overrides() {
 	local name="$1"
 	local vmid="$2"
@@ -485,6 +530,16 @@ copy_local_overrides() {
 
 # Ensure secrets.env exists for compose env_file services.
 # Local overrides are pushed by copy_local_overrides; otherwise write empty.
+#
+# Inputs:
+# - $1: service name
+#
+# Side Effects:
+# - Creates an empty mode-0600 secrets.env on the guest when missing
+#
+# Returns:
+# - 0 when not needed, already present, or created
+# - 1 on failure
 ensure_service_secrets_env() {
 	local name="$1"
 	local dest="/opt/blue-zone/data/${name}/secrets.env"
@@ -514,7 +569,16 @@ ensure_service_secrets_env() {
 	return 0
 }
 
-# Parse an install row: source|destination or source|destination|hook
+# Parse an install row: source|destination or source|destination|hook.
+#
+# Inputs:
+# - $1: pipe-separated install row
+#
+# Side Effects:
+# - Sets INSTALL_ROW_SOURCE, INSTALL_ROW_DESTINATION, and INSTALL_ROW_HOOK
+#
+# Returns:
+# - 0 always
 _parse_install_row() {
 	local pair="$1"
 
@@ -532,6 +596,13 @@ _parse_install_row() {
 }
 
 # Upload every tracked service file into the remote stage tree.
+#
+# Side Effects:
+# - Creates INSTALL_REMOTE_STAGE and stages service files onto the guest
+#
+# Returns:
+# - 0 when all selected service files are staged
+# - 1 on failure
 stage_selected_services() {
 	INSTALL_REMOTE_STAGE="$(guest_ssh mktemp -d /tmp/blue-zone-install.XXXXXX)" || return 1
 	if [[ "${INSTALL_REMOTE_STAGE}" != /* || "${INSTALL_REMOTE_STAGE}" =~ [[:cntrl:]] ]]; then
@@ -572,6 +643,13 @@ stage_selected_services() {
 
 # Move staged trees into final destinations for every selected service. Files whose
 # guest copy already matches the source are skipped without an overwrite prompt.
+#
+# Side Effects:
+# - Publishes staged files to their final destinations on the guest
+#
+# Returns:
+# - 0 when all selected service files are published
+# - 1 on failure
 publish_selected_services() {
 	local service
 	for service in "${SELECTED_PROGRAMS[@]}"; do

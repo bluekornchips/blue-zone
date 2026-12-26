@@ -3,6 +3,13 @@
 # blue-zone command line entrypoint.
 #
 
+# Print usage text for the blue-zone CLI.
+#
+# Outputs:
+# - Usage text on stdout
+#
+# Returns:
+# - 0 always
 usage() {
 	cat <<EOF
 Usage: $(basename "$0") <command> [args]
@@ -368,7 +375,7 @@ _proxmox() {
 	esac
 }
 
-# Runs health checks for configured running LXC guests.
+# Runs health checks for configured running LXC and OPNsense guests.
 #
 # Returns:
 # - 0 when there is nothing to check or every check passes
@@ -425,6 +432,7 @@ main() {
 		return 1
 		;;
 	esac
+
 	return $?
 }
 

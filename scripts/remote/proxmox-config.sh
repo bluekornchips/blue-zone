@@ -445,6 +445,10 @@ qm_apply_base_settings() {
 #
 # Outputs:
 # - qm net value, such as virtio,bridge=vmbr0,firewall=0
+#
+# Returns:
+# - 0 when the NIC value is formatted
+# - 1 when jq fails
 format_opnsense_nic() {
 	local nics_json="$1"
 	local index="$2"

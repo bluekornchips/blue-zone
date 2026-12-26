@@ -15,12 +15,6 @@ setup() {
 	load ../../../mocks.sh
 	_setup_fake_root
 	# shellcheck disable=SC1091
-	source "${REPO_ROOT}/config/defaults.sh"
-	# shellcheck disable=SC1091
-	source "${REPO_ROOT}/config/guests/lxc.sh"
-	# shellcheck disable=SC1091
-	source "${REPO_ROOT}/config/guests/webhost.sh"
-	# shellcheck disable=SC1091
 	source "${REPO_ROOT}/scripts/lib/common.sh"
 	# shellcheck disable=SC1091
 	source "${REPO_ROOT}/scripts/guests/lxc/webhost.sh"
@@ -47,9 +41,20 @@ setup() {
 	export WEBHOST_PORT WEBHOST_HEALTH_PATH WEBHOST_STATE_TARGET
 	export WEBHOST_SOURCE_DIR WEBHOST_DATA_OWNER WEBHOST_DEFER_COMPOSE
 	export WEBHOST_COMPOSE_BASE64 WEBHOST_APP_ENV_BASE64
+
+	return 0
 }
 
 # Stage webhost secrets.env, docker-compose.yaml, and optional app.env.
+#
+# Inputs:
+# - $1: optional mode; pass without_app_env to omit app.env
+#
+# Side Effects:
+# - Creates webhost/secrets.env, webhost/docker-compose.yaml, and optional webhost/app.env
+#
+# Returns:
+# - 0 always
 _write_webhost_files() {
 	local dir="${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/${GUEST_VMID}/webhost"
 	mkdir -p "${dir}"
@@ -66,6 +71,8 @@ EOF
 		printf 'APP_SECRET=unit-test-secret\n' >"${dir}/app.env"
 		chmod 0600 "${dir}/app.env"
 	fi
+
+	return 0
 }
 
 @test "webhost_resource_defaults:: uses Webhost defaults" {
@@ -136,8 +143,9 @@ EOF
 	_write_webhost_files
 
 	webhost_provision_env
-	local env_joined secrets_joined
+	local env_joined
 	env_joined="$(printf '%s\n' "${GUEST_PROVISION_ENV[@]}")"
+	local secrets_joined
 	secrets_joined="$(printf '%s\n' "${GUEST_PROVISION_SECRETS[@]}")"
 	[[ "${secrets_joined}" == *"CLOUDFLARE_TUNNEL_TOKEN=cf-test-token"* ]]
 	[[ "${secrets_joined}" == *"WEBHOST_APP_ENV_BASE64="* ]]
@@ -151,8 +159,8 @@ EOF
 	GUEST_PROVISION_ENV=()
 	GUEST_PROVISION_SECRETS=()
 	_write_webhost_files
-	printf 'CLOUDFLARE_TUNNEL_TOKEN=CHANGEME\n' \
-		>"${BLUE_ZONE_HOME}/hosts/${TEST_PVE_HOST}/guests/${GUEST_VMID}/webhost/secrets.env"
+	CLOUDFLARE_TUNNEL_TOKEN="CHANGEME"
+	export CLOUDFLARE_TUNNEL_TOKEN
 
 	run webhost_provision_env
 	[[ "${status}" -eq 1 ]]
@@ -316,7 +324,7 @@ INNER
 	grep -Fq -- "EnvironmentFile=${WEBHOST_STATE_TARGET}/cloudflared/token.env" "${SYSTEMD_UNITS_DIR}/cloudflared.service"
 	grep -Fq -- 'ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
 	_assert_fake_call "systemctl <daemon-reload>"
-	_assert_fake_call "systemctl <enable> <--now> <cloudflared>"
+	_assert_fake_call "systemctl <enable> <cloudflared>"
 	_assert_fake_call "systemctl <restart> <cloudflared>"
 }
 

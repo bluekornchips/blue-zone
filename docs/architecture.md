@@ -161,7 +161,7 @@ call. A run that creates a guest clears its alias and HostName from
 Other LXC profiles run native packages under systemd inside the CT with
 `nesting=0`. The `webhost` profile is the scoped exception that enables
 `keyctl=1,nesting=1` so Docker Compose runs inside an unprivileged CT beside
-Tailscale Serve or Funnel.
+`cloudflared`.
 
 To add a profile: create `scripts/guests/lxc/<name>.sh`,
 `config/guests/<name>.sh`, examples and docs as needed, and tests.

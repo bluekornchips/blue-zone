@@ -3,25 +3,6 @@
 # Workstation-side LXC guest hooks for guest.sh.
 #
 
-# Checks whether an LXC profile composes scripts/guests/lxc/tailscale.sh.
-#
-# Inputs:
-# - $1: profile name
-#
-# Returns:
-# - 0 when the profile composes tailscale.sh
-# - 1 otherwise
-_lxc_profile_uses_tailscale() {
-	case "$1" in
-	mullvad)
-		return 0
-		;;
-	*)
-		return 1
-		;;
-	esac
-}
-
 # Source scripts/guests/lxc/<profile>.sh into the current shell.
 #
 # Inputs:
@@ -43,7 +24,7 @@ guest_lxc_source_profile() {
 		return 1
 	fi
 
-	if _lxc_profile_uses_tailscale "${profile}"; then
+	if [[ "${profile}" == "mullvad" ]]; then
 		if [[ ! -f "${tailscale_lib}" ]]; then
 			echo "guest_lxc_source_profile:: missing ${tailscale_lib}" >&2
 			return 1
@@ -60,6 +41,16 @@ guest_lxc_source_profile() {
 }
 
 # Parse and validate LXC-only guest config.
+#
+# Inputs:
+# - $1: path to config.json
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_LXC_* and profile-specific GUEST_CONFIG_* globals
+#
+# Returns:
+# - 0 when the LXC config is valid
+# - 1 otherwise
 guest_lxc_parse_config() {
 	local config="$1"
 
@@ -126,6 +117,16 @@ guest_lxc_dry_run_notes() {
 
 # Append LXC-only KEY=VAL entries to GUEST_PROVISION_ENV.
 # Profile secrets come from <profile>_provision_env in the profile module.
+#
+# Reads environment:
+# - LXC_PROFILE, LXC_BRIDGE, LXC_OSTEMPLATE, LXC_STATE_PATH, LXC_ROOTFS_GB
+#
+# Side Effects:
+# - Appends LXC and profile entries to GUEST_PROVISION_ENV and GUEST_PROVISION_SECRETS
+#
+# Returns:
+# - 0 when the profile provision_env hook succeeds
+# - 1 otherwise
 guest_lxc_provision_env() {
 	local pubkey_b64
 	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
@@ -150,9 +151,17 @@ guest_lxc_provision_env() {
 
 # Append LXC remote provision modules to GUEST_PROVISION_FILES.
 # Bundles only the selected profile module plus shared provision scripts.
-# Profiles that compose Tailscale bundle tailscale.sh ahead of the profile module.
+#
+# Reads environment:
+# - REPO_ROOT, LXC_PROFILE
+#
+# Side Effects:
+# - Appends LXC remote provision files to GUEST_PROVISION_FILES
+#
+# Returns:
+# - 0 always
 guest_lxc_provision_files() {
-	if _lxc_profile_uses_tailscale "${LXC_PROFILE}"; then
+	if [[ "${LXC_PROFILE}" == "mullvad" ]]; then
 		GUEST_PROVISION_FILES+=("${REPO_ROOT}/scripts/guests/lxc/tailscale.sh")
 	fi
 
@@ -167,6 +176,15 @@ guest_lxc_provision_files() {
 }
 
 # Set GUEST_REMOTE_ARGS for the LXC provision entrypoint.
+#
+# Reads environment:
+# - GUEST_VMID, GUEST_NAME, GUEST_STORAGE
+#
+# Side Effects:
+# - Sets GUEST_REMOTE_ARGS
+#
+# Returns:
+# - 0 always
 guest_lxc_remote_args() {
 	GUEST_REMOTE_ARGS=(
 		"${GUEST_VMID}"
@@ -255,6 +273,7 @@ guest_lxc_power() {
 # Reads environment:
 # - GUEST_VMID, GUEST_NAME, PVE_HOST, LXC_PROFILE, SERVICES
 # - MULLVAD_WG_INTERFACE when the profile is mullvad
+# - WEBHOST_PORT, WEBHOST_HEALTH_PATH when the profile is webhost
 #
 # Returns:
 # - 0 on success, dry-run, or when the CT is absent or not running
@@ -285,7 +304,7 @@ guest_lxc_health() {
 		"${DEFAULT_VALUES_FILES[@]}"
 		"${REPO_ROOT}/scripts/remote/proxmox-config.sh"
 	)
-	if _lxc_profile_uses_tailscale "${LXC_PROFILE}"; then
+	if [[ "${LXC_PROFILE}" == "mullvad" ]]; then
 		files+=("${REPO_ROOT}/scripts/guests/lxc/tailscale.sh")
 	fi
 

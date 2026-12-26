@@ -7,19 +7,14 @@
 # scripts/guests/lxc.sh loads the Tailscale dependency before this module.
 #
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-	set -eo pipefail
-	umask 077
-fi
-
 MULLVAD_WG_CONFIG_BASE64="${MULLVAD_WG_CONFIG_BASE64:-}"
 MULLVAD_WG_INTERFACE="${MULLVAD_WG_INTERFACE:-${DEFAULT_MULLVAD_WG_INTERFACE}}"
 MULLVAD_WG_CONFIG="${MULLVAD_WG_CONFIG:-${DEFAULT_MULLVAD_WG_CONFIG}}"
 
 # Require a named environment variable to contain a value.
 #
-# Arguments:
-# - $1, variable name
+# Inputs:
+# - $1: variable name
 #
 # Returns:
 # - 0 when the variable has a value
@@ -35,42 +30,17 @@ _mullvad_require_value() {
 	return 0
 }
 
-# Require a named environment variable to be a positive integer.
-#
-# Arguments:
-# - $1, variable name
-#
-# Returns:
-# - 0 when the variable is a positive integer
-# - 1 when the name or value is invalid
-_mullvad_require_positive_integer() {
-	local name="${1:-}"
-
-	_mullvad_require_value "${name}" || return 1
-	if [[ ! "${!name}" =~ ^[1-9][0-9]*$ ]]; then
-		echo "_mullvad_require_positive_integer:: ${name} must be a positive integer" >&2
-		return 1
-	fi
-
-	return 0
-}
-
 # Set workstation parse defaults for memory, cores, and rootfs.
 #
 # Reads environment:
-# - DEFAULT_MULLVAD_MEMORY_MB, DEFAULT_MULLVAD_CORES
-# - DEFAULT_MULLVAD_ROOTFS_GB
+# - DEFAULT_MULLVAD_MEMORY_MB, DEFAULT_MULLVAD_CORES, DEFAULT_MULLVAD_ROOTFS_GB
 #
 # Side Effects:
-# - Sets the LXC resource default variables
+# - Sets GUEST_CONFIG_MEMORY_DEFAULT, GUEST_CONFIG_CORES_DEFAULT, and GUEST_CONFIG_LXC_ROOTFS_GB
 #
 # Returns:
-# - 0 on success
-# - 1 when a Mullvad default is empty
+# - 0 always
 mullvad_resource_defaults() {
-	_mullvad_require_positive_integer DEFAULT_MULLVAD_MEMORY_MB || return 1
-	_mullvad_require_positive_integer DEFAULT_MULLVAD_CORES || return 1
-	_mullvad_require_positive_integer DEFAULT_MULLVAD_ROOTFS_GB || return 1
 	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_MULLVAD_MEMORY_MB}"
 	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_MULLVAD_CORES}"
 	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_MULLVAD_ROOTFS_GB}"
@@ -119,11 +89,10 @@ mullvad_parse_config() {
 # - 0 on success
 # - 1 when required input or the Mullvad config is missing
 mullvad_provision_env() {
-	local guest_config
-
 	_mullvad_require_value GUEST_VMID || return 1
 	tailscale_provision_env || return 1
-	guest_config="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")/mullvad/mullvad.conf"
+	local guest_config
+	guest_config="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")/mullvad/mullvad.conf" || return 1
 	if [[ ! -f "${guest_config}" ]]; then
 		echo "mullvad_provision_env:: missing ${guest_config}" >&2
 		return 1
@@ -232,8 +201,6 @@ mullvad_attach_devices() {
 # - 0 on success
 # - 1 when validation, installation, or service startup fails
 install_mullvad_guest() {
-	local required_command
-
 	_mullvad_require_value MULLVAD_WG_CONFIG_BASE64 || return 1
 	_mullvad_require_value MULLVAD_WG_INTERFACE || return 1
 	_mullvad_require_value MULLVAD_WG_CONFIG || return 1
@@ -245,6 +212,7 @@ install_mullvad_guest() {
 		echo "install_mullvad_guest:: MULLVAD_WG_CONFIG must be absolute" >&2
 		return 1
 	fi
+	local required_command
 	for required_command in apt-get base64 chmod mkdir systemctl; do
 		if ! command -v "${required_command}" >/dev/null 2>&1; then
 			echo "install_mullvad_guest:: missing ${required_command}" >&2

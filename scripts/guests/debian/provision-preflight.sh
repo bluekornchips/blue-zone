@@ -163,10 +163,11 @@ desired_ipconfig() {
 # - Vendor snippet on stdout
 #
 # Returns:
-# - 0 always
+# - 0 when the snippet is printed
+# - 1 when PUBKEY_BASE64 cannot be decoded
 render_vendor_snippet() {
 	local pubkey
-	pubkey="$(printf '%s' "${PUBKEY_BASE64}" | base64 -d)"
+	pubkey="$(printf '%s' "${PUBKEY_BASE64}" | base64 -d)" || return 1
 
 	cat <<EOF
 #cloud-config
@@ -315,6 +316,10 @@ preflight_images() {
 }
 
 # Query guest and template, then run every gate before any guest or template change.
+#
+# Returns:
+# - 0 when every preflight gate passes
+# - 1 otherwise
 preflight_all() {
 	require_preflight_commands || return 1
 	preflight_data_disk || return 1

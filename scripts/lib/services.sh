@@ -83,10 +83,15 @@ guest_staged_install_services() {
 
 # Load one service's install metadata into caller arrays.
 #
-# Sets:
-# - _svc_assets: checkout-relative tracked files
-# - _svc_dirs: guest directories to create
-# - _svc_files: rows as source|destination or source|destination|hook
+# Inputs:
+# - $1: service name
+#
+# Side Effects:
+# - Sets _svc_assets, _svc_dirs, and _svc_files
+#
+# Returns:
+# - 0 when the service metadata is loaded
+# - 1 when the service is unsupported
 _service_load() {
 	local name="$1"
 	local root="config/service/${name}"

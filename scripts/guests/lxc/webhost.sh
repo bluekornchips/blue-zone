@@ -13,10 +13,10 @@ WEBHOST_DEFER_COMPOSE="${WEBHOST_DEFER_COMPOSE:-0}"
 WEBHOST_COMPOSE_BASE64="${WEBHOST_COMPOSE_BASE64:-}"
 WEBHOST_APP_ENV_BASE64="${WEBHOST_APP_ENV_BASE64:-}"
 CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
-APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-/etc/apt/keyrings}"
-APT_SOURCES_DIR="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
-OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
-APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS:-180}"
+APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-${DEFAULT_APT_KEYRINGS_DIR}}"
+APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
+OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
+APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS:-${DEFAULT_APT_LOCK_WAIT_SECONDS}}"
 SYSTEMD_UNITS_DIR="${SYSTEMD_UNITS_DIR:-/etc/systemd/system}"
 
 # Validate WEBHOST_PORT and WEBHOST_HEALTH_PATH locally so the
@@ -57,6 +57,7 @@ webhost_resource_defaults() {
 	GUEST_CONFIG_MEMORY_DEFAULT="${DEFAULT_WEBHOST_MEMORY_MB}"
 	GUEST_CONFIG_CORES_DEFAULT="${DEFAULT_WEBHOST_CORES}"
 	GUEST_CONFIG_LXC_ROOTFS_GB="${DEFAULT_WEBHOST_ROOTFS_GB}"
+
 	return 0
 }
 
@@ -129,6 +130,7 @@ webhost_parse_config() {
 	GUEST_CONFIG_WEBHOST_HEALTH_PATH="${health_path}"
 	GUEST_CONFIG_WEBHOST_SOURCE_DIR="${source_dir}"
 	GUEST_CONFIG_WEBHOST_DATA_OWNER="${data_owner}"
+
 	return 0
 }
 
@@ -165,7 +167,7 @@ webhost_set_mount_target() {
 # - 0 on success
 # - 1 on failure
 webhost_prepare_state() {
-	chown 100000:100000 "${LXC_STATE_PATH}" || return 1
+	chown --no-dereference 100000:100000 "${LXC_STATE_PATH}" || return 1
 	chmod 0755 "${LXC_STATE_PATH}" || return 1
 	return 0
 }
@@ -173,7 +175,8 @@ webhost_prepare_state() {
 # Append Cloudflare Tunnel token and webhost payload entries for remote provisioning.
 #
 # Reads environment:
-# - PVE_HOST, GUEST_VMID, WEBHOST_PORT, WEBHOST_HEALTH_PATH
+# - PVE_HOST, GUEST_VMID, CLOUDFLARE_TUNNEL_TOKEN
+# - WEBHOST_PORT, WEBHOST_HEALTH_PATH, WEBHOST_SOURCE_DIR, WEBHOST_DATA_OWNER
 #
 # Side Effects:
 # - Appends CLOUDFLARE_TUNNEL_TOKEN and optional WEBHOST_APP_ENV_BASE64 to GUEST_PROVISION_SECRETS
@@ -186,16 +189,8 @@ webhost_provision_env() {
 	local guest_root
 	guest_root="$(guest_dir "${PVE_HOST}" "${GUEST_VMID}")" || return 1
 
-	local secrets_path="${guest_root}/webhost/secrets.env"
-	if [[ ! -f "${secrets_path}" ]]; then
-		echo "webhost_provision_env:: missing ${secrets_path}" >&2
-		return 1
-	fi
-
-	CLOUDFLARE_TUNNEL_TOKEN=""
-	load_secrets_env "${secrets_path}" || return 1
-	if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN}" || "${CLOUDFLARE_TUNNEL_TOKEN}" == "CHANGEME" ]]; then
-		echo "webhost_provision_env:: CLOUDFLARE_TUNNEL_TOKEN is required in ${secrets_path}" >&2
+	if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" || "${CLOUDFLARE_TUNNEL_TOKEN}" == "CHANGEME" ]]; then
+		echo "webhost_provision_env:: CLOUDFLARE_TUNNEL_TOKEN is required" >&2
 		return 1
 	fi
 
@@ -208,7 +203,7 @@ webhost_provision_env() {
 	fi
 
 	local compose_b64
-	compose_b64="$(base64 <"${compose_path}" | tr -d '\n')" || return 1
+	compose_b64="$(base64_encode_file "${compose_path}")" || return 1
 
 	local app_env_path="${guest_root}/webhost/app.env"
 	if [[ -f "${app_env_path}" ]]; then
@@ -218,7 +213,7 @@ webhost_provision_env() {
 		fi
 
 		local app_env_b64
-		app_env_b64="$(base64 <"${app_env_path}" | tr -d '\n')" || return 1
+		app_env_b64="$(base64_encode_file "${app_env_path}")" || return 1
 		GUEST_PROVISION_SECRETS+=("WEBHOST_APP_ENV_BASE64=${app_env_b64}")
 	fi
 
@@ -238,6 +233,7 @@ webhost_provision_env() {
 		"WEBHOST_DATA_OWNER=${WEBHOST_DATA_OWNER:-}"
 		"WEBHOST_DEFER_COMPOSE=${defer_compose}"
 	)
+
 	return 0
 }
 
@@ -333,6 +329,61 @@ prepare_webhost_layout() {
 	return $?
 }
 
+# Download an apt keyring and write a deb822 sources file atomically.
+#
+# Inputs:
+# - $1: keyring destination path
+# - $2: keyring download URL
+# - $3: deb822 sources destination path
+# - $4...: deb822 stanza lines
+#
+# Side Effects:
+# - Creates parent directories and writes the keyring and sources files
+#
+# Returns:
+# - 0 on success
+# - 1 on download or write failure
+_webhost_write_apt_repo() {
+	local keyring_dest="$1"
+	local key_url="$2"
+	local sources_dest="$3"
+	shift 3
+
+	install -m 0755 -d "${keyring_dest%/*}" "${sources_dest%/*}" || return 1
+
+	local key_temp
+	key_temp="$(mktemp "${keyring_dest}.XXXXXX")" || return 1
+	if ! curl -fsSL "${key_url}" -o "${key_temp}"; then
+		rm -f "${key_temp}"
+		return 1
+	fi
+
+	chmod 0644 "${key_temp}" || {
+		rm -f "${key_temp}"
+		return 1
+	}
+
+	mv -f "${key_temp}" "${keyring_dest}" || {
+		rm -f "${key_temp}"
+		return 1
+	}
+
+	local sources_temp
+	sources_temp="$(mktemp "${sources_dest}.XXXXXX")" || return 1
+	# printf avoids heredoc breakage when sent through declare -f.
+	if ! printf '%s\n' "$@" >"${sources_temp}"; then
+		rm -f "${sources_temp}"
+		return 1
+	fi
+
+	mv -f "${sources_temp}" "${sources_dest}" || {
+		rm -f "${sources_temp}"
+		return 1
+	}
+
+	return 0
+}
+
 # Install Docker CE, Compose plugin, and rsync inside the CT from Docker's Debian repo.
 #
 # Reads environment:
@@ -346,17 +397,13 @@ prepare_webhost_layout() {
 # - 0 on success
 # - 1 on failure
 install_webhost_docker_guest() {
-	local keyrings_dir="${APT_KEYRINGS_DIR:-/etc/apt/keyrings}"
-	local sources_dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
-	local os_release="${OS_RELEASE_FILE:-/etc/os-release}"
-	local lock_wait="${APT_LOCK_WAIT_SECONDS:-180}"
-	local apt_opts=(-o "DPkg::Lock::Timeout=${lock_wait}")
+	local apt_opts=(-o "DPkg::Lock::Timeout=${APT_LOCK_WAIT_SECONDS}")
 
 	dpkg -s docker-ce >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && command -v rsync >/dev/null 2>&1 && return 0
 
 	export DEBIAN_FRONTEND=noninteractive
 	# shellcheck disable=SC1090
-	. "${os_release}" || return 1
+	. "${OS_RELEASE_FILE}" || return 1
 	if [[ ! "${VERSION_CODENAME:-}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
 		echo "install_webhost_docker_guest:: invalid VERSION_CODENAME" >&2
 		return 1
@@ -371,44 +418,16 @@ install_webhost_docker_guest() {
 
 	apt-get "${apt_opts[@]}" update -qq || return 1
 	apt-get "${apt_opts[@]}" install -y -qq ca-certificates curl rsync || return 1
-	install -m 0755 -d "${keyrings_dir}" "${sources_dir}" || return 1
-
-	local key_temp
-	key_temp="$(mktemp "${keyrings_dir}/docker.asc.XXXXXX")" || return 1
-	if ! curl -fsSL "https://download.docker.com/linux/debian/gpg" -o "${key_temp}"; then
-		rm -f "${key_temp}"
-		return 1
-	fi
-
-	chmod 0644 "${key_temp}" || {
-		rm -f "${key_temp}"
-		return 1
-	}
-
-	mv -f "${key_temp}" "${keyrings_dir}/docker.asc" || {
-		rm -f "${key_temp}"
-		return 1
-	}
-
-	local sources_temp
-	sources_temp="$(mktemp "${sources_dir}/docker.sources.XXXXXX")" || return 1
-	# printf avoids heredoc breakage when sent through declare -f.
-	if ! printf '%s\n' \
+	_webhost_write_apt_repo \
+		"${APT_KEYRINGS_DIR}/docker.asc" \
+		"https://download.docker.com/linux/debian/gpg" \
+		"${APT_SOURCES_DIR}/docker.sources" \
 		'Types: deb' \
 		'URIs: https://download.docker.com/linux/debian' \
 		"Suites: ${VERSION_CODENAME}" \
 		'Components: stable' \
 		"Architectures: ${architecture}" \
-		"Signed-By: ${keyrings_dir}/docker.asc" \
-		>"${sources_temp}"; then
-		rm -f "${sources_temp}"
-		return 1
-	fi
-
-	mv -f "${sources_temp}" "${sources_dir}/docker.sources" || {
-		rm -f "${sources_temp}"
-		return 1
-	}
+		"Signed-By: ${APT_KEYRINGS_DIR}/docker.asc" || return 1
 
 	apt-get "${apt_opts[@]}" update -qq || return 1
 	apt-get "${apt_opts[@]}" install -y -qq \
@@ -433,7 +452,7 @@ install_webhost_docker() {
 		APT_SOURCES_DIR="${APT_SOURCES_DIR}" \
 		OS_RELEASE_FILE="${OS_RELEASE_FILE}" \
 		APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS}" \
-		bash -c "$(declare -f install_webhost_docker_guest); install_webhost_docker_guest"
+		bash -c "$(declare -f _webhost_write_apt_repo install_webhost_docker_guest); install_webhost_docker_guest"
 
 	return $?
 }
@@ -451,53 +470,22 @@ install_webhost_docker() {
 # - 0 on success
 # - 1 on failure
 install_webhost_cloudflared_guest() {
-	local keyrings_dir="${APT_KEYRINGS_DIR:-/etc/apt/keyrings}"
-	local sources_dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
-	local lock_wait="${APT_LOCK_WAIT_SECONDS:-180}"
-	local apt_opts=(-o "DPkg::Lock::Timeout=${lock_wait}")
+	local apt_opts=(-o "DPkg::Lock::Timeout=${APT_LOCK_WAIT_SECONDS}")
 
 	dpkg -s cloudflared >/dev/null 2>&1 && command -v cloudflared >/dev/null 2>&1 && return 0
 
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get "${apt_opts[@]}" update -qq || return 1
 	apt-get "${apt_opts[@]}" install -y -qq ca-certificates curl || return 1
-	install -m 0755 -d "${keyrings_dir}" "${sources_dir}" || return 1
-
-	local key_temp
-	key_temp="$(mktemp "${keyrings_dir}/cloudflare-public-v2.gpg.XXXXXX")" || return 1
-	if ! curl -fsSL "https://pkg.cloudflare.com/cloudflare-public-v2.gpg" -o "${key_temp}"; then
-		rm -f "${key_temp}"
-		return 1
-	fi
-
-	chmod 0644 "${key_temp}" || {
-		rm -f "${key_temp}"
-		return 1
-	}
-
-	mv -f "${key_temp}" "${keyrings_dir}/cloudflare-public-v2.gpg" || {
-		rm -f "${key_temp}"
-		return 1
-	}
-
-	local sources_temp
-	sources_temp="$(mktemp "${sources_dir}/cloudflared.sources.XXXXXX")" || return 1
-	# printf avoids heredoc breakage when sent through declare -f.
-	if ! printf '%s\n' \
+	_webhost_write_apt_repo \
+		"${APT_KEYRINGS_DIR}/cloudflare-public-v2.gpg" \
+		"https://pkg.cloudflare.com/cloudflare-public-v2.gpg" \
+		"${APT_SOURCES_DIR}/cloudflared.sources" \
 		'Types: deb' \
 		'URIs: https://pkg.cloudflare.com/cloudflared' \
 		'Suites: any' \
 		'Components: main' \
-		"Signed-By: ${keyrings_dir}/cloudflare-public-v2.gpg" \
-		>"${sources_temp}"; then
-		rm -f "${sources_temp}"
-		return 1
-	fi
-
-	mv -f "${sources_temp}" "${sources_dir}/cloudflared.sources" || {
-		rm -f "${sources_temp}"
-		return 1
-	}
+		"Signed-By: ${APT_KEYRINGS_DIR}/cloudflare-public-v2.gpg" || return 1
 
 	apt-get "${apt_opts[@]}" update -qq || return 1
 	apt-get "${apt_opts[@]}" install -y -qq cloudflared || return 1
@@ -514,7 +502,7 @@ install_webhost_cloudflared() {
 		APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR}" \
 		APT_SOURCES_DIR="${APT_SOURCES_DIR}" \
 		APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS}" \
-		bash -c "$(declare -f install_webhost_cloudflared_guest); install_webhost_cloudflared_guest"
+		bash -c "$(declare -f _webhost_write_apt_repo install_webhost_cloudflared_guest); install_webhost_cloudflared_guest"
 
 	return $?
 }
@@ -569,7 +557,7 @@ configure_webhost_cloudflared_guest() {
 	}
 
 	systemctl daemon-reload || return 1
-	systemctl enable --now cloudflared || return 1
+	systemctl enable cloudflared || return 1
 	systemctl restart cloudflared || return 1
 
 	return 0
@@ -619,7 +607,7 @@ configure_webhost_cloudflared() {
 # Push docker-compose.yaml and app.env via pct push and start the Compose stack.
 #
 # Reads environment:
-# - VMID, WEBHOST_STATE_TARGET, WEBHOST_COMPOSE_BASE64, WEBHOST_APP_ENV_BASE64
+# - VMID, WEBHOST_STATE_TARGET, WEBHOST_COMPOSE_BASE64, WEBHOST_APP_ENV_BASE64, WEBHOST_DEFER_COMPOSE
 #
 # Side Effects:
 # - Creates and removes temporary files on the Proxmox node
@@ -695,7 +683,7 @@ webhost_bootstrap() {
 # Verify cloudflared, Docker, Compose containers, and loopback HTTP health.
 #
 # Reads environment:
-# - VMID, WEBHOST_PORT, WEBHOST_HEALTH_PATH, WEBHOST_STATE_TARGET
+# - VMID, WEBHOST_PORT, WEBHOST_HEALTH_PATH, WEBHOST_STATE_TARGET, WEBHOST_DEFER_COMPOSE
 #
 # Returns:
 # - 0 when every check passes

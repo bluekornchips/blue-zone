@@ -101,6 +101,16 @@ ensure_guest() {
 }
 
 # First usable guest IPv4 from qm guest network-get-interfaces JSON.
+#
+# Inputs:
+# - stdin: JSON array from qm guest cmd network-get-interfaces
+#
+# Outputs:
+# - First non-loopback, non-link-local IPv4 address on stdout
+#
+# Returns:
+# - 0 when parsed
+# - Nonzero when jq fails
 guest_ipv4_from_interfaces() {
 	jq -r '
 		.[]
@@ -113,6 +123,8 @@ guest_ipv4_from_interfaces() {
 		| select(startswith("0.") | not)
 		| select(startswith("169.254.") | not)
 	' | head -n 1
+
+	return $?
 }
 
 # Waits for the guest agent to report an IPv4 address.

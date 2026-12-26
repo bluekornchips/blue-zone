@@ -152,6 +152,7 @@ main() {
 	fi
 	destroy_guest_instance || return 1
 	remove_vendor_snippet || return 1
+
 	return 0
 }
 

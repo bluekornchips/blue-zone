@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Proxmox built-in SMTP notification endpoints and matchers.
-# Owns SMTP_* from ~/.config/blue-zone/proxmox/secrets.env and notifications.json.
+# Owns SMTP_* from ~/.config/blue-zone/hosts/<pve_alias>/proxmox/secrets.env and notifications.json.
 #
 
 # Write SMTP endpoint and matcher settings to a 0600 KEY=VAL temp file.

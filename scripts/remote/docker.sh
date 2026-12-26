@@ -14,28 +14,29 @@ main() {
 		return 0
 	fi
 
-	. "${OS_RELEASE_FILE}"
+	# shellcheck disable=SC1090
+	. "${OS_RELEASE_FILE}" || return 1
 	if [[ ! "${VERSION_CODENAME:-}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
 		echo "docker.sh:: invalid VERSION_CODENAME in ${OS_RELEASE_FILE}" >&2
 		return 1
 	fi
 	local architecture
-	architecture="$(dpkg --print-architecture)"
+	architecture="$(dpkg --print-architecture)" || return 1
 	if [[ ! "${architecture}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
 		echo "docker.sh:: invalid package architecture" >&2
 		return 1
 	fi
 
-	apt-get "${APT_OPTS[@]}" update
-	apt-get "${APT_OPTS[@]}" install -y ca-certificates curl
-	install -m 0755 -d "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}"
+	apt-get "${APT_OPTS[@]}" update || return 1
+	apt-get "${APT_OPTS[@]}" install -y ca-certificates curl || return 1
+	install -m 0755 -d "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}" || return 1
 
 	local key_temp
-	key_temp="$(mktemp "${APT_KEYRINGS_DIR}/docker.asc.XXXXXX")"
+	key_temp="$(mktemp "${APT_KEYRINGS_DIR}/docker.asc.XXXXXX")" || return 1
 	trap 'rm -f "${key_temp}"' EXIT
-	curl -fsSL "https://download.docker.com/linux/debian/gpg" -o "${key_temp}"
-	chmod 0644 "${key_temp}"
-	mv "${key_temp}" "${APT_KEYRINGS_DIR}/docker.asc"
+	curl -fsSL "https://download.docker.com/linux/debian/gpg" -o "${key_temp}" || return 1
+	chmod 0644 "${key_temp}" || return 1
+	mv "${key_temp}" "${APT_KEYRINGS_DIR}/docker.asc" || return 1
 	trap - EXIT
 
 	local sources_temp
@@ -58,17 +59,17 @@ SRC
 		return 1
 	}
 
-	apt-get "${APT_OPTS[@]}" update
+	apt-get "${APT_OPTS[@]}" update || return 1
 	apt-get "${APT_OPTS[@]}" install -y \
 		docker-ce \
 		docker-ce-cli \
 		containerd.io \
 		docker-buildx-plugin \
-		docker-compose-plugin
-	systemctl enable --now docker
-	docker compose version >/dev/null
+		docker-compose-plugin || return 1
+	systemctl enable --now docker || return 1
+	docker compose version >/dev/null || return 1
 
-	return $?
+	return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

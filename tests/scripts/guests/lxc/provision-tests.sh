@@ -117,8 +117,6 @@ destroy) rm -f "${cfg}" ;;
 exec)
 	[[ -n "${PCT_EXEC_FAIL_MATCH:-}" && "$*" == *"${PCT_EXEC_FAIL_MATCH}"* ]] && exit 1
 	[[ "$*" == *"--query-gpu=driver_version"* ]] && printf '570.86.16\n'
-	[[ "$*" == *"tailscale serve status"* ]] && printf 'https://web-host.tail12345.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:4173\n'
-	[[ "$*" == *"tailscale funnel status"* ]] && printf 'No serve config\n'
 	[[ "$*" == *"ps --status running --quiet"* ]] && printf 'abc123def456\n'
 	exit 0
 	;;

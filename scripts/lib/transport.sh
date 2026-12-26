@@ -30,6 +30,13 @@ blue_zone_ssh_keys_home() {
 }
 
 # Path to the shared lab private key used for all guests.
+#
+# Outputs:
+# - absolute path on stdout
+#
+# Returns:
+# - 0 when a path is printed
+# - 1 when the SSH key directory cannot be resolved
 ssh_key_path() {
 	local keys_dir
 	keys_dir="$(blue_zone_ssh_keys_home)" || return 1
@@ -436,33 +443,34 @@ reset_guest_known_hosts() {
 # Inputs:
 # - $1: remote command already escaped for bash
 #
+# Reads environment:
+# - PVE_HOST
+#
 # Returns:
 # - status of the remote bash -s
 pve_ssh() {
 	local remote_cmd="$1"
 	build_ssh_args || return 1
 	printf '%s\n' "${remote_cmd}" | ssh "${SSH_ARGS[@]}" "${PVE_HOST}" bash -s
+
 	return $?
 }
 
-# Inputs for every public variant:
-# - $1: guest username
-# - $2: OpenSSH Host alias
-# - remaining args: remote command
+# Run a remote SSH command with explicit TTY and stdin handling.
 #
-# _remote_ssh_impl flags:
+# Inputs:
 # - $1: "-t" to force pty allocation, or "" for none
 # - $2: "none" adds ssh -n so the client does not steal caller stdin;
 #       "inherit" leaves stdin open for tee or a heredoc
+# - $3: guest username
+# - $4: OpenSSH Host alias
+# - $5...: remote command and arguments
 #
-# A pty makes remote progress output, such as docker pull/extract or apt
-# install, redraw on one line for a real terminal instead of one line per
-# update. Skip it for any call whose stdout gets parsed, since a pty
-# rewrites line endings and can corrupt a captured value such as a mktemp
-# path.
+# Side Effects:
+# - Builds GUEST_SSH_ARGS and invokes ssh
 #
-# Default remote_ssh uses -n. Without it, ssh inside a while-read loop
-# drains the rest of that loop's input, which dropped later install files.
+# Returns:
+# - Status of the SSH command
 _remote_ssh_impl() {
 	local tty_flag="$1"
 	local stdin_mode="$2"
@@ -503,15 +511,30 @@ remote_ssh() {
 	return $?
 }
 
-# Same as remote_ssh but keeps stdin open for the remote command.
+# Runs a command over SSH without a TTY while keeping stdin open for the remote command.
+#
+# Inputs:
+# - $1: SSH user name
+# - $2: SSH host alias
+# - $3 and later: remote command and arguments
+#
+# Returns:
+# - Status of the SSH command
 remote_ssh_stdin() {
 	_remote_ssh_impl "" "inherit" "$@"
 
 	return $?
 }
 
-# Same as remote_ssh but forces pty allocation. Use only for commands whose
-# output is meant for a human to watch, never for output your caller parses.
+# Runs a command over SSH with a TTY. Use only for human-watched output, never for parsed stdout.
+#
+# Inputs:
+# - $1: SSH user name
+# - $2: SSH host alias
+# - $3 and later: remote command and arguments
+#
+# Returns:
+# - Status of the SSH command
 remote_ssh_tty() {
 	_remote_ssh_impl "-t" "none" "$@"
 
@@ -531,8 +554,14 @@ guest_ssh() {
 	return $?
 }
 
-# Feed a local file or heredoc to a remote command. Do not use inside a
-# while-read loop that shares the same stdin.
+# Feed a local file or heredoc to a remote command on the guest.
+# Do not use inside a while-read loop that shares the same stdin.
+#
+# Inputs:
+# - $@: remote command and arguments
+#
+# Returns:
+# - Status of the SSH command
 guest_ssh_stdin() {
 	remote_ssh_stdin "${GUEST_USER}" "${GUEST_NAME}" "$@"
 
@@ -567,8 +596,12 @@ remote_rsync() {
 	shift
 
 	build_guest_ssh_args || return 1
-	local rsync_shell
-	rsync_shell="$(remote_shell_cmd ssh "${GUEST_SSH_ARGS[@]}" -l "${username}")" || return 1
+	local rsync_shell="ssh"
+	local arg escaped
+	for arg in "${GUEST_SSH_ARGS[@]}" -l "${username}"; do
+		escaped="${arg//\'/\'\\\'\'}"
+		rsync_shell+=" '${escaped}'"
+	done
 
 	rsync -a -e "${rsync_shell}" "$@"
 

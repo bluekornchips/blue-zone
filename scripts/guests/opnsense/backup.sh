@@ -4,6 +4,12 @@
 #
 
 # Dry-run note for the opnsense backup provider.
+#
+# Outputs:
+# - Dry-run note on stdout
+#
+# Returns:
+# - 0 always
 backup_provider_opnsense_dry_run() {
 	echo "run_backup:: dry-run; would download and age-encrypt OPNsense config.xml"
 

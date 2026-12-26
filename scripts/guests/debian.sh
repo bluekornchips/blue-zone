@@ -4,6 +4,17 @@
 #
 
 # Parse and validate Debian-only guest config.
+#
+# Inputs:
+# - $1: path to config.json
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_TEMPLATE, GUEST_CONFIG_DATA_DISK, GUEST_CONFIG_MEMORY_DEFAULT,
+#   GUEST_CONFIG_CORES_DEFAULT, and GUEST_CONFIG_PCI_DEVICE
+#
+# Returns:
+# - 0 when the Debian config is valid
+# - 1 otherwise
 guest_debian_parse_config() {
 	local config="$1"
 
@@ -32,6 +43,16 @@ guest_debian_dry_run_notes() {
 }
 
 # Append Debian-only KEY=VAL entries to GUEST_PROVISION_ENV.
+#
+# Reads environment:
+# - DATA_DISK, KVM, CPU_TYPE, PCI_DEVICE
+#
+# Side Effects:
+# - Appends Debian entries to GUEST_PROVISION_ENV
+#
+# Returns:
+# - 0 when the public key is encoded and entries are added
+# - 1 otherwise
 guest_debian_provision_env() {
 	local pubkey_b64
 	pubkey_b64="$(guest_ssh_pubkey_base64)" || return 1
@@ -47,6 +68,15 @@ guest_debian_provision_env() {
 }
 
 # Append Debian remote provision modules to GUEST_PROVISION_FILES.
+#
+# Reads environment:
+# - REPO_ROOT
+#
+# Side Effects:
+# - Appends Debian remote provision files to GUEST_PROVISION_FILES
+#
+# Returns:
+# - 0 always
 guest_debian_provision_files() {
 	GUEST_PROVISION_FILES+=(
 		"${REPO_ROOT}/scripts/guests/debian/provision-cleanup.sh"
@@ -60,6 +90,15 @@ guest_debian_provision_files() {
 }
 
 # Set GUEST_REMOTE_ARGS for the Debian provision entrypoint.
+#
+# Reads environment:
+# - GUEST_VMID, GUEST_NAME, GUEST_TEMPLATE, GUEST_STORAGE
+#
+# Side Effects:
+# - Sets GUEST_REMOTE_ARGS
+#
+# Returns:
+# - 0 always
 guest_debian_remote_args() {
 	GUEST_REMOTE_ARGS=(
 		"${GUEST_VMID}"

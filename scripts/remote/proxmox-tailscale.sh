@@ -32,6 +32,16 @@ require_var() {
 }
 
 # Load SECRETS_FILE into the environment and remove the file.
+#
+# Reads environment:
+# - SECRETS_FILE
+#
+# Side Effects:
+# - Exports variables from SECRETS_FILE and removes SECRETS_FILE
+#
+# Returns:
+# - 0 when SECRETS_FILE is loaded and removed
+# - 1 otherwise
 load_secrets() {
 	if [[ -z "${SECRETS_FILE:-}" || ! -f "${SECRETS_FILE}" ]]; then
 		echo "proxmox-tailscale:: SECRETS_FILE is required" >&2
@@ -71,7 +81,8 @@ install_tailscale() {
 		return 0
 	fi
 
-	. "${OS_RELEASE_FILE}"
+	# shellcheck disable=SC1090
+	. "${OS_RELEASE_FILE}" || return 1
 	if [[ ! "${VERSION_CODENAME:-}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
 		echo "proxmox-tailscale:: invalid VERSION_CODENAME in ${OS_RELEASE_FILE}" >&2
 		return 1

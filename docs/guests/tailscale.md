@@ -54,8 +54,8 @@ subnet routes, and the `tag:exit` grant in the Tailscale admin console.
 On a host that already runs Tailscale:
 
 ```bash
-scp scripts/remote/tailscale-exit-node.sh pve-node:/tmp/tailscale-exit-node.sh
-ssh pve-node 'LAN_CIDR=203.0.113.0/24 bash /tmp/tailscale-exit-node.sh'
+scp scripts/remote/tailscale-exit-node.sh linux-host:/tmp/tailscale-exit-node.sh
+ssh linux-host 'LAN_CIDR=203.0.113.0/24 bash /tmp/tailscale-exit-node.sh'
 ```
 
 Paste

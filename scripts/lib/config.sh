@@ -27,6 +27,13 @@ source "${BASH_SOURCE%/*}/../guests/opnsense.sh"
 #   <home>/hosts/<pve_alias>/guests/<vmid>/opnsense/
 #
 # Override with BLUE_ZONE_HOME.
+#
+# Outputs:
+# - Blue Zone home directory on stdout
+#
+# Returns:
+# - 0 when the path is valid and printed
+# - 1 when HOME and BLUE_ZONE_HOME are unset or the path is invalid
 blue_zone_home() {
 	local home
 	if [[ -n "${BLUE_ZONE_HOME:-}" ]]; then
@@ -320,6 +327,16 @@ load_secrets_env() {
 }
 
 # Parse fields shared by QM guest types.
+#
+# Inputs:
+# - $1: path to config.json
+#
+# Side Effects:
+# - Sets GUEST_CONFIG_TEMPLATE and GUEST_CONFIG_DATA_DISK
+#
+# Returns:
+# - 0 when template and data_disk are valid
+# - 1 otherwise
 guest_qm_parse_config() {
 	local config="$1"
 
@@ -337,6 +354,15 @@ guest_qm_parse_config() {
 }
 
 # Dispatch config parsing to the selected guest type.
+#
+# Inputs:
+# - $@: arguments forwarded to guest_<type>_parse_config
+#
+# Reads environment:
+# - GUEST_TYPE
+#
+# Returns:
+# - Status from the type parser, or 1 when GUEST_TYPE is unsupported
 guest_config_type_call() {
 	local fn="guest_${GUEST_TYPE}_parse_config"
 

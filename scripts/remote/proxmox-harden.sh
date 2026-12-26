@@ -70,6 +70,13 @@ install_packages() {
 }
 
 # Prefer chrony for hypervisor clock discipline; stop timesyncd when present.
+#
+# Side Effects:
+# - Disables systemd-timesyncd when present and enables chrony or chronyd
+#
+# Returns:
+# - 0 when chrony is enabled
+# - 1 when no chrony unit exists or systemctl fails
 ensure_time_sync() {
 	if systemctl list-unit-files systemd-timesyncd.service >/dev/null 2>&1; then
 		systemctl disable --now systemd-timesyncd 2>/dev/null || true
@@ -85,6 +92,7 @@ ensure_time_sync() {
 	fi
 
 	echo "proxmox-harden:: time sync enabled"
+
 	return 0
 }
 
@@ -121,6 +129,7 @@ EOF
 	fi
 
 	echo "proxmox-harden:: SSH key-only drop-in at ${SSH_DROPIN}"
+
 	return 0
 }
 
@@ -150,6 +159,7 @@ EOF
 	sysctl -p "${SYSCTL_DROPIN}" >/dev/null || return 1
 
 	echo "proxmox-harden:: sysctl drop-in at ${SYSCTL_DROPIN}"
+
 	return 0
 }
 
@@ -178,6 +188,7 @@ EOF
 
 	systemctl enable --now smartmontools || return 1
 	echo "proxmox-harden:: smartmontools enabled"
+
 	return 0
 }
 
@@ -256,10 +267,18 @@ EOF
 	systemctl start blue-zone-pve-config-backup.service || return 1
 
 	echo "proxmox-harden:: /etc/pve backup timer enabled under ${PVE_BACKUP_DIR}"
+
 	return 0
 }
 
 # Host-side guest-agent package when the node itself is a VM, plus KVM checks.
+#
+# Side Effects:
+# - Enables qemu-guest-agent when the node is virtualized
+#
+# Returns:
+# - 0 when KVM, CPU virt flags, and qm are present
+# - 1 otherwise
 ensure_virt_ready() {
 	if [[ -e "${KVM_DEVICE}" ]]; then
 		echo "proxmox-harden:: ${KVM_DEVICE} present"
