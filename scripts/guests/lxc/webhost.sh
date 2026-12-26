@@ -18,6 +18,10 @@ APT_SOURCES_DIR="${APT_SOURCES_DIR:-${DEFAULT_APT_SOURCES_DIR}}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-${DEFAULT_OS_RELEASE_FILE}}"
 APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS:-${DEFAULT_APT_LOCK_WAIT_SECONDS}}"
 SYSTEMD_UNITS_DIR="${SYSTEMD_UNITS_DIR:-/etc/systemd/system}"
+DOCKER_APT_KEY_SHA256="${DOCKER_APT_KEY_SHA256:-${DEFAULT_DOCKER_APT_KEY_SHA256}}"
+CLOUDFLARE_APT_KEY_SHA256="${CLOUDFLARE_APT_KEY_SHA256:-${DEFAULT_CLOUDFLARE_APT_KEY_SHA256}}"
+NFTABLES_CONF="${NFTABLES_CONF:-/etc/nftables.conf}"
+NFTABLES_DROPIN_DIR="${NFTABLES_DROPIN_DIR:-/etc/nftables.d}"
 
 # Validate WEBHOST_PORT and WEBHOST_HEALTH_PATH locally so the
 # module works when bundled remotely without scripts/lib/validate.sh.
@@ -161,14 +165,14 @@ webhost_set_mount_target() {
 # Set ownership and mode of the webhost bind path for the unprivileged CT.
 #
 # Side Effects:
-# - Chowns LXC_STATE_PATH to 100000:100000 with mode 0755
+# - Chowns LXC_STATE_PATH to 100000:100000 with mode 0750
 #
 # Returns:
 # - 0 on success
 # - 1 on failure
 webhost_prepare_state() {
 	chown --no-dereference 100000:100000 "${LXC_STATE_PATH}" || return 1
-	chmod 0755 "${LXC_STATE_PATH}" || return 1
+	chmod 0750 "${LXC_STATE_PATH}" || return 1
 	return 0
 }
 
@@ -307,6 +311,7 @@ prepare_webhost_layout_guest() {
 	local data_owner="${WEBHOST_DATA_OWNER:-}"
 
 	mkdir -p "${state_target}/cloudflared" "${state_target}/app" "${state_target}/data" "${state_target}/src" || return 1
+	chmod 0750 "${state_target}" "${state_target}/src" || return 1
 	chmod 0700 "${state_target}/cloudflared" "${state_target}/app" || return 1
 	if [[ -n "${data_owner}" ]]; then
 		chown "${data_owner}" "${state_target}/data" || return 1
@@ -329,25 +334,32 @@ prepare_webhost_layout() {
 	return $?
 }
 
-# Download an apt keyring and write a deb822 sources file atomically.
+# Download an apt keyring, verify its SHA-256 digest, and write a deb822 sources file atomically.
 #
 # Inputs:
 # - $1: keyring destination path
 # - $2: keyring download URL
-# - $3: deb822 sources destination path
-# - $4...: deb822 stanza lines
+# - $3: expected SHA-256 hex digest of the keyring
+# - $4: deb822 sources destination path
+# - $5...: deb822 stanza lines
 #
 # Side Effects:
 # - Creates parent directories and writes the keyring and sources files
 #
 # Returns:
 # - 0 on success
-# - 1 on download or write failure
+# - 1 on download, checksum, or write failure
 _webhost_write_apt_repo() {
 	local keyring_dest="$1"
 	local key_url="$2"
-	local sources_dest="$3"
-	shift 3
+	local key_sha256="$3"
+	local sources_dest="$4"
+	shift 4
+
+	if [[ ! "${key_sha256}" =~ ^[a-f0-9]{64}$ ]]; then
+		echo "_webhost_write_apt_repo:: invalid keyring SHA-256 digest" >&2
+		return 1
+	fi
 
 	install -m 0755 -d "${keyring_dest%/*}" "${sources_dest%/*}" || return 1
 
@@ -355,6 +367,12 @@ _webhost_write_apt_repo() {
 	key_temp="$(mktemp "${keyring_dest}.XXXXXX")" || return 1
 	if ! curl -fsSL "${key_url}" -o "${key_temp}"; then
 		rm -f "${key_temp}"
+		return 1
+	fi
+
+	if ! printf '%s  %s\n' "${key_sha256}" "${key_temp}" | sha256sum -c - >/dev/null; then
+		rm -f "${key_temp}"
+		echo "_webhost_write_apt_repo:: keyring SHA-256 mismatch for ${key_url}" >&2
 		return 1
 	fi
 
@@ -384,14 +402,15 @@ _webhost_write_apt_repo() {
 	return 0
 }
 
-# Install Docker CE, Compose plugin, and rsync inside the CT from Docker's Debian repo.
+# Install Docker CE, Compose plugin, rsync, and nftables inside the CT, and disable postfix.
 #
 # Reads environment:
 # - APT_KEYRINGS_DIR, APT_SOURCES_DIR, OS_RELEASE_FILE, APT_LOCK_WAIT_SECONDS
+# - DOCKER_APT_KEY_SHA256
 #
 # Side Effects:
 # - Writes Docker apt keyring and source definition
-# - Installs Docker CE packages and enables docker.service
+# - Installs Docker CE packages, rsync, and nftables, disables postfix, and enables docker.service
 #
 # Returns:
 # - 0 on success
@@ -399,7 +418,12 @@ _webhost_write_apt_repo() {
 install_webhost_docker_guest() {
 	local apt_opts=(-o "DPkg::Lock::Timeout=${APT_LOCK_WAIT_SECONDS}")
 
-	dpkg -s docker-ce >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && command -v rsync >/dev/null 2>&1 && return 0
+	if dpkg -s docker-ce >/dev/null 2>&1 &&
+		docker compose version >/dev/null 2>&1 &&
+		command -v rsync >/dev/null 2>&1 &&
+		command -v nft >/dev/null 2>&1; then
+		return 0
+	fi
 
 	export DEBIAN_FRONTEND=noninteractive
 	# shellcheck disable=SC1090
@@ -417,10 +441,15 @@ install_webhost_docker_guest() {
 	fi
 
 	apt-get "${apt_opts[@]}" update -qq || return 1
-	apt-get "${apt_opts[@]}" install -y -qq ca-certificates curl rsync || return 1
+	apt-get "${apt_opts[@]}" install -y -qq ca-certificates curl rsync nftables || return 1
+	if systemctl list-unit-files postfix.service >/dev/null 2>&1; then
+		systemctl disable --now postfix >/dev/null 2>&1 || true
+	fi
+
 	_webhost_write_apt_repo \
 		"${APT_KEYRINGS_DIR}/docker.asc" \
 		"https://download.docker.com/linux/debian/gpg" \
+		"${DOCKER_APT_KEY_SHA256}" \
 		"${APT_SOURCES_DIR}/docker.sources" \
 		'Types: deb' \
 		'URIs: https://download.docker.com/linux/debian' \
@@ -452,6 +481,7 @@ install_webhost_docker() {
 		APT_SOURCES_DIR="${APT_SOURCES_DIR}" \
 		OS_RELEASE_FILE="${OS_RELEASE_FILE}" \
 		APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS}" \
+		DOCKER_APT_KEY_SHA256="${DOCKER_APT_KEY_SHA256}" \
 		bash -c "$(declare -f _webhost_write_apt_repo install_webhost_docker_guest); install_webhost_docker_guest"
 
 	return $?
@@ -461,6 +491,7 @@ install_webhost_docker() {
 #
 # Reads environment:
 # - APT_KEYRINGS_DIR, APT_SOURCES_DIR, APT_LOCK_WAIT_SECONDS
+# - CLOUDFLARE_APT_KEY_SHA256
 #
 # Side Effects:
 # - Writes Cloudflare apt keyring and source definition
@@ -480,6 +511,7 @@ install_webhost_cloudflared_guest() {
 	_webhost_write_apt_repo \
 		"${APT_KEYRINGS_DIR}/cloudflare-public-v2.gpg" \
 		"https://pkg.cloudflare.com/cloudflare-public-v2.gpg" \
+		"${CLOUDFLARE_APT_KEY_SHA256}" \
 		"${APT_SOURCES_DIR}/cloudflared.sources" \
 		'Types: deb' \
 		'URIs: https://pkg.cloudflare.com/cloudflared' \
@@ -502,17 +534,19 @@ install_webhost_cloudflared() {
 		APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR}" \
 		APT_SOURCES_DIR="${APT_SOURCES_DIR}" \
 		APT_LOCK_WAIT_SECONDS="${APT_LOCK_WAIT_SECONDS}" \
+		CLOUDFLARE_APT_KEY_SHA256="${CLOUDFLARE_APT_KEY_SHA256}" \
 		bash -c "$(declare -f _webhost_write_apt_repo install_webhost_cloudflared_guest); install_webhost_cloudflared_guest"
 
 	return $?
 }
 
-# Write the cloudflared systemd unit inside the CT and restart the service.
+# Write the sandboxed cloudflared systemd unit inside the CT and restart the service.
 #
 # Reads environment:
 # - WEBHOST_STATE_TARGET, SYSTEMD_UNITS_DIR
 #
 # Side Effects:
+# - Ensures the unprivileged cloudflared user and group exist
 # - Writes cloudflared.service reading TUNNEL_TOKEN from WEBHOST_STATE_TARGET/cloudflared/token.env
 # - Reloads systemd and enables and restarts cloudflared.service
 #
@@ -522,6 +556,26 @@ install_webhost_cloudflared() {
 configure_webhost_cloudflared_guest() {
 	local state_target="${WEBHOST_STATE_TARGET:-/var/lib/webhost}"
 	local units_dir="${SYSTEMD_UNITS_DIR:-/etc/systemd/system}"
+
+	if ! getent group cloudflared >/dev/null 2>&1; then
+		groupadd --system cloudflared || return 1
+	fi
+
+	if ! getent passwd cloudflared >/dev/null 2>&1; then
+		useradd --system --home "${state_target}/cloudflared" \
+			--shell /usr/sbin/nologin --gid cloudflared \
+			--no-create-home cloudflared || return 1
+	fi
+
+	if [[ -d "${state_target}" ]]; then
+		chmod 0750 "${state_target}" || return 1
+	fi
+
+	if [[ -d "${state_target}/src" ]]; then
+		chown -R root:root "${state_target}/src" || return 1
+		chmod 0750 "${state_target}/src" || return 1
+	fi
+
 	local unit_temp
 	unit_temp="$(mktemp "${units_dir}/cloudflared.service.XXXXXX")" || return 1
 
@@ -534,10 +588,18 @@ configure_webhost_cloudflared_guest() {
 		'' \
 		'[Service]' \
 		'Type=simple' \
+		'User=cloudflared' \
+		'Group=cloudflared' \
 		"EnvironmentFile=${state_target}/cloudflared/token.env" \
-		'ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run' \
+		'ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:0 run' \
 		'Restart=on-failure' \
 		'RestartSec=5s' \
+		'NoNewPrivileges=yes' \
+		'PrivateTmp=yes' \
+		'ProtectSystem=strict' \
+		'ProtectHome=yes' \
+		'CapabilityBoundingSet=' \
+		'AmbientCapabilities=' \
 		'' \
 		'[Install]' \
 		'WantedBy=multi-user.target' \
@@ -604,6 +666,150 @@ configure_webhost_cloudflared() {
 	return $?
 }
 
+# Write and load the in-guest nftables LAN isolation ruleset inside the CT.
+#
+# Reads environment:
+# - GATEWAY, WEBHOST_PORT, NFTABLES_CONF, NFTABLES_DROPIN_DIR
+#
+# Side Effects:
+# - Writes blue-zone-webhost.nft and nftables.conf
+# - Loads the ruleset with nft -f and enables nftables.service
+#
+# Returns:
+# - 0 on success
+# - 1 on failure
+configure_webhost_firewall_guest() {
+	local gateway="${GATEWAY:-}"
+	local port="${WEBHOST_PORT:-4173}"
+	local nft_conf="${NFTABLES_CONF:-/etc/nftables.conf}"
+	local dropin_dir="${NFTABLES_DROPIN_DIR:-/etc/nftables.d}"
+
+	if [[ ! "${gateway}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+		echo "configure_webhost_firewall_guest:: invalid GATEWAY '${gateway}'" >&2
+		return 1
+	fi
+
+	if [[ ! "${port}" =~ ^[1-9][0-9]*$ ]]; then
+		echo "configure_webhost_firewall_guest:: invalid WEBHOST_PORT '${port}'" >&2
+		return 1
+	fi
+
+	if ! command -v nft >/dev/null 2>&1; then
+		export DEBIAN_FRONTEND=noninteractive
+		apt-get update -qq || return 1
+		apt-get install -y -qq nftables || return 1
+	fi
+
+	if systemctl is-active --quiet postfix 2>/dev/null; then
+		systemctl disable --now postfix >/dev/null 2>&1 || true
+	fi
+
+	install -m 0755 -d "${dropin_dir}" "${nft_conf%/*}" || return 1
+
+	local dropin_temp
+	dropin_temp="$(mktemp "${dropin_dir}/blue-zone-webhost.nft.XXXXXX")" || return 1
+	if ! printf '%s\n' \
+		'table inet blue_zone_webhost {' \
+		'	chain input {' \
+		'		type filter hook input priority filter; policy drop;' \
+		'		iifname "lo" accept' \
+		'		ct state established,related accept' \
+		'		ct state invalid drop' \
+		'		ip protocol icmp accept' \
+		'		ip6 nexthdr ipv6-icmp accept' \
+		'		iifname "eth0" tcp dport 22 accept' \
+		'	}' \
+		'' \
+		'	chain forward {' \
+		'		type filter hook forward priority filter - 10; policy accept;' \
+		'		ct state established,related accept' \
+		'		ct state invalid drop' \
+		'		oifname != "eth0" accept' \
+		"		ip daddr ${gateway} udp dport 53 accept" \
+		"		ip daddr ${gateway} tcp dport 53 accept" \
+		'		ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8 } drop' \
+		'		ip6 daddr { fc00::/7, fe80::/10, ::1/128 } drop' \
+		'	}' \
+		'' \
+		'	chain output {' \
+		'		type filter hook output priority filter; policy accept;' \
+		'		ct state established,related accept' \
+		'		ct state invalid drop' \
+		'		ip protocol icmp accept' \
+		'		ip6 nexthdr ipv6-icmp accept' \
+		"		meta skuid \"cloudflared\" oifname \"lo\" tcp dport != ${port} drop" \
+		'		meta skuid "cloudflared" oifname != "lo" ip daddr 172.16.0.0/12 drop' \
+		'		oifname "lo" accept' \
+		'		oifname != "eth0" ip daddr 172.16.0.0/12 accept' \
+		"		ip daddr ${gateway} udp dport 53 accept" \
+		"		ip daddr ${gateway} tcp dport 53 accept" \
+		'		oifname "eth0" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop' \
+		'		oifname "eth0" ip6 daddr { fc00::/7, fe80::/10 } drop' \
+		'	}' \
+		'}' \
+		>"${dropin_temp}"; then
+		rm -f "${dropin_temp}"
+		return 1
+	fi
+
+	chmod 0644 "${dropin_temp}" || {
+		rm -f "${dropin_temp}"
+		return 1
+	}
+
+	mv -f "${dropin_temp}" "${dropin_dir}/blue-zone-webhost.nft" || {
+		rm -f "${dropin_temp}"
+		return 1
+	}
+
+	local conf_temp
+	conf_temp="$(mktemp "${nft_conf}.XXXXXX")" || return 1
+	if ! printf '%s\n' \
+		'#!/usr/sbin/nft -f' \
+		'' \
+		'table inet blue_zone_webhost' \
+		'delete table inet blue_zone_webhost' \
+		'' \
+		"include \"${dropin_dir}/*.nft\"" \
+		>"${conf_temp}"; then
+		rm -f "${conf_temp}"
+		return 1
+	fi
+
+	chmod 0644 "${conf_temp}" || {
+		rm -f "${conf_temp}"
+		return 1
+	}
+
+	mv -f "${conf_temp}" "${nft_conf}" || {
+		rm -f "${conf_temp}"
+		return 1
+	}
+
+	nft -f "${nft_conf}" || return 1
+	systemctl enable --now nftables || return 1
+
+	return 0
+}
+
+# Run the in-guest nftables firewall setup inside the CT.
+#
+# Reads environment:
+# - VMID, GATEWAY, WEBHOST_PORT, NFTABLES_CONF, NFTABLES_DROPIN_DIR
+#
+# Returns:
+# - Status of pct exec
+configure_webhost_firewall() {
+	pct exec "${VMID}" -- env \
+		GATEWAY="${GATEWAY:-}" \
+		WEBHOST_PORT="${WEBHOST_PORT}" \
+		NFTABLES_CONF="${NFTABLES_CONF}" \
+		NFTABLES_DROPIN_DIR="${NFTABLES_DROPIN_DIR}" \
+		bash -c "$(declare -f configure_webhost_firewall_guest); configure_webhost_firewall_guest"
+
+	return $?
+}
+
 # Push docker-compose.yaml and app.env via pct push and start the Compose stack.
 #
 # Reads environment:
@@ -665,7 +871,7 @@ sync_webhost_compose() {
 	return 0
 }
 
-# Run the ordered webhost bootstrap steps, then sync Compose and Cloudflare Tunnel.
+# Run the ordered webhost bootstrap steps, then sync Compose, Cloudflare Tunnel, and firewall.
 #
 # Returns:
 # - 0 on success
@@ -676,11 +882,12 @@ webhost_bootstrap() {
 	bootstrap_step webhost_cloudflared_apt install_webhost_cloudflared || return 1
 	sync_webhost_compose || return 1
 	configure_webhost_cloudflared || return 1
+	configure_webhost_firewall || return 1
 
 	return 0
 }
 
-# Verify cloudflared, Docker, Compose containers, and loopback HTTP health.
+# Verify cloudflared, Docker, nftables, Compose containers, and loopback HTTP health.
 #
 # Reads environment:
 # - VMID, WEBHOST_PORT, WEBHOST_HEALTH_PATH, WEBHOST_STATE_TARGET, WEBHOST_DEFER_COMPOSE
@@ -698,6 +905,11 @@ webhost_health() {
 
 	if ! pct exec "${VMID}" -- systemctl is-active --quiet docker; then
 		echo "webhost_health:: docker service is not active; rebuild with --force" >&2
+		return 1
+	fi
+
+	if ! pct exec "${VMID}" -- systemctl is-active --quiet nftables; then
+		echo "webhost_health:: nftables service is not active; rebuild with --force" >&2
 		return 1
 	fi
 
@@ -747,6 +959,9 @@ webhost_post_provision() {
 	echo "webhost_post_provision:: sync ${WEBHOST_SOURCE_DIR} to ${GUEST_NAME}:${src_dir}"
 	remote_rsync "${GUEST_USER}" \
 		--delete \
+		--no-owner \
+		--no-group \
+		--chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
 		--exclude='.git' \
 		--exclude='node_modules' \
 		--exclude='dist' \

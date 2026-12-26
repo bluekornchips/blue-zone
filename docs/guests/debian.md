@@ -27,8 +27,9 @@ Tailscale and LM Studio are LXC guest profiles provisioned by `guest`, not Compo
 install targets. Frigate uses the official standard
 `ghcr.io/blakeblackshear/frigate:stable` image and the basic Docker Compose
 layout from its installation guide. Forgejo publishes SSH and HTTP on
-`127.0.0.1` inside the guest. Reach it through the guest host or a reverse
-proxy. After the first-run wizard, set `INSTALL_LOCK` in the Forgejo config.
+`127.0.0.1` inside the guest with `INSTALL_LOCK` and SQLite enabled on first
+boot. Reach it through the guest host or a reverse proxy, and create the
+initial admin user with `docker exec -u 1000:1000 forgejo forgejo admin user create --admin`.
 
 Workstation environment variables do not reach Compose over SSH. Each service
 Compose run uses that service's staging directory as the project directory.

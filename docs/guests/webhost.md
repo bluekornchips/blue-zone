@@ -89,6 +89,14 @@ services:
       context: /var/lib/webhost/src
     image: local-web-app:local
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
     env_file:
       - app.env
     volumes:

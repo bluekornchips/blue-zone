@@ -1,18 +1,24 @@
 services:
   forgejo:
-    image: "${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo@sha256:49b5cdd63e2eaab3e3484ffb21a3317e0b782633a2f29672ca295e2c001e6edf}"
+    image: "${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo@sha256:cc87192575a363d76959d00d45a59d6412e965b48f06d43dca326fbbfaa0a8c5}"
     platform: linux/amd64
     container_name: forgejo
     environment:
       USER_UID: "1000"
       USER_GID: "1000"
-      FORGEJO__server__HTTP_ADDR: "127.0.0.1"
+      FORGEJO__database__DB_TYPE: "sqlite3"
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__server__SSH_PORT: "2222"
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__service__REQUIRE_SIGNIN_VIEW: "true"
+      FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
+      FORGEJO__openid__ENABLE_OPENID_SIGNUP: "false"
     restart: always
     volumes:
       - /opt/blue-zone/data/forgejo:/data
       - /etc/localtime:/etc/localtime:ro
     ports:
-      - "127.0.0.1:222:22"
+      - "127.0.0.1:2222:22"
       - "127.0.0.1:3000:3000"
     healthcheck:
       test:

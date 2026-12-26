@@ -223,13 +223,14 @@ EOF
 	[[ -d "${WEBHOST_STATE_TARGET}/src" ]]
 }
 
-@test "install_webhost_docker_guest:: installs Docker packages, rsync, and writes repo sources" {
+@test "install_webhost_docker_guest:: installs Docker packages, rsync, nftables, and writes repo sources" {
 	APT_KEYRINGS_DIR="${FAKE_ROOT}/etc/apt/keyrings"
 	APT_SOURCES_DIR="${FAKE_ROOT}/etc/apt/sources.list.d"
 	OS_RELEASE_FILE="${FAKE_ROOT}/etc/os-release"
+	DOCKER_APT_KEY_SHA256="$(printf '' | sha256sum | awk '{print $1}')"
 	mkdir -p "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}"
 	printf 'VERSION_CODENAME=trixie\n' >"${OS_RELEASE_FILE}"
-	export APT_KEYRINGS_DIR APT_SOURCES_DIR OS_RELEASE_FILE
+	export APT_KEYRINGS_DIR APT_SOURCES_DIR OS_RELEASE_FILE DOCKER_APT_KEY_SHA256
 
 	_write_fake_bin dpkg <<'INNER'
 if [[ "${1:-}" == "-s" && "${2:-}" == "docker-ce" ]]; then
@@ -268,6 +269,7 @@ INNER
 	[[ -f "${APT_KEYRINGS_DIR}/docker.asc" ]]
 	[[ -f "${APT_SOURCES_DIR}/docker.sources" ]]
 	grep -Fq -- 'rsync' "${FAKE_ROOT}/calls.log"
+	grep -Fq -- 'nftables' "${FAKE_ROOT}/calls.log"
 	grep -Fq -- 'docker-compose-plugin' "${FAKE_ROOT}/calls.log"
 	_assert_fake_call "systemctl <enable> <--now> <docker>"
 }
@@ -275,8 +277,9 @@ INNER
 @test "install_webhost_cloudflared_guest:: writes Cloudflare apt sources and installs cloudflared" {
 	APT_KEYRINGS_DIR="${FAKE_ROOT}/etc/apt/keyrings"
 	APT_SOURCES_DIR="${FAKE_ROOT}/etc/apt/sources.list.d"
+	CLOUDFLARE_APT_KEY_SHA256="$(printf '' | sha256sum | awk '{print $1}')"
 	mkdir -p "${APT_KEYRINGS_DIR}" "${APT_SOURCES_DIR}"
-	export APT_KEYRINGS_DIR APT_SOURCES_DIR
+	export APT_KEYRINGS_DIR APT_SOURCES_DIR CLOUDFLARE_APT_KEY_SHA256
 
 	_write_fake_bin dpkg <<'INNER'
 if [[ "${1:-}" == "-s" && "${2:-}" == "cloudflared" ]]; then
@@ -308,12 +311,41 @@ INNER
 	grep -Fq -- 'cloudflared' "${FAKE_ROOT}/calls.log"
 }
 
-@test "configure_webhost_cloudflared_guest:: writes systemd unit reading token.env and restarts service" {
+@test "_webhost_write_apt_repo:: rejects mismatched keyring SHA-256 digest" {
+	local key_dest="${FAKE_ROOT}/etc/apt/keyrings/test.gpg"
+	local src_dest="${FAKE_ROOT}/etc/apt/sources.list.d/test.sources"
+	mkdir -p "${key_dest%/*}" "${src_dest%/*}"
+
+	_write_fake_bin install <<'INNER'
+exit 0
+INNER
+	_write_fake_bin curl <<'INNER'
+output=""
+previous=""
+for arg in "$@"; do
+	if [[ "${previous}" == "-o" ]]; then
+		output="${arg}"
+	fi
+	previous="${arg}"
+done
+printf 'unexpected-key-bytes' >"${output}"
+INNER
+
+	run _webhost_write_apt_repo "${key_dest}" "https://example.test/key.gpg" "${DEFAULT_DOCKER_APT_KEY_SHA256}" "${src_dest}" "Types: deb"
+	[[ "${status}" -eq 1 ]]
+	[[ "${output}" == *"SHA-256 mismatch"* ]]
+	[[ ! -f "${key_dest}" ]]
+}
+
+@test "configure_webhost_cloudflared_guest:: writes sandboxed systemd unit reading token.env and restarts service" {
 	WEBHOST_STATE_TARGET="${FAKE_ROOT}/var/lib/webhost"
 	SYSTEMD_UNITS_DIR="${FAKE_ROOT}/etc/systemd/system"
 	mkdir -p "${SYSTEMD_UNITS_DIR}"
 	export WEBHOST_STATE_TARGET SYSTEMD_UNITS_DIR
 
+	_write_fake_bin getent <<'INNER'
+exit 0
+INNER
 	_write_fake_bin systemctl <<'INNER'
 exit 0
 INNER
@@ -321,11 +353,43 @@ INNER
 	run configure_webhost_cloudflared_guest
 	[[ "${status}" -eq 0 ]]
 	[[ -f "${SYSTEMD_UNITS_DIR}/cloudflared.service" ]]
+	grep -Fq -- 'User=cloudflared' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
+	grep -Fq -- 'NoNewPrivileges=yes' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
+	grep -Fq -- 'ProtectSystem=strict' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
 	grep -Fq -- "EnvironmentFile=${WEBHOST_STATE_TARGET}/cloudflared/token.env" "${SYSTEMD_UNITS_DIR}/cloudflared.service"
-	grep -Fq -- 'ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
+	grep -Fq -- 'ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:0 run' "${SYSTEMD_UNITS_DIR}/cloudflared.service"
 	_assert_fake_call "systemctl <daemon-reload>"
 	_assert_fake_call "systemctl <enable> <cloudflared>"
 	_assert_fake_call "systemctl <restart> <cloudflared>"
+}
+
+@test "configure_webhost_firewall_guest:: writes nftables LAN isolation rules and enables service" {
+	GATEWAY="203.0.113.1"
+	WEBHOST_PORT="4173"
+	NFTABLES_CONF="${FAKE_ROOT}/etc/nftables.conf"
+	NFTABLES_DROPIN_DIR="${FAKE_ROOT}/etc/nftables.d"
+	mkdir -p "${NFTABLES_DROPIN_DIR}"
+	export GATEWAY WEBHOST_PORT NFTABLES_CONF NFTABLES_DROPIN_DIR
+
+	_write_fake_bin install <<'INNER'
+exit 0
+INNER
+	_write_fake_bin nft <<'INNER'
+exit 0
+INNER
+	_write_fake_bin systemctl <<'INNER'
+exit 0
+INNER
+
+	run configure_webhost_firewall_guest
+	[[ "${status}" -eq 0 ]]
+	[[ -f "${NFTABLES_DROPIN_DIR}/blue-zone-webhost.nft" ]]
+	[[ -f "${NFTABLES_CONF}" ]]
+	grep -Fq -- 'ip daddr 203.0.113.1 udp dport 53 accept' "${NFTABLES_DROPIN_DIR}/blue-zone-webhost.nft"
+	grep -Fq -- 'meta skuid "cloudflared" oifname "lo" tcp dport != 4173 drop' "${NFTABLES_DROPIN_DIR}/blue-zone-webhost.nft"
+	grep -Fq -- 'oifname "eth0" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop' "${NFTABLES_DROPIN_DIR}/blue-zone-webhost.nft"
+	_assert_fake_call "nft <-f> <${NFTABLES_CONF}>"
+	_assert_fake_call "systemctl <enable> <--now> <nftables>"
 }
 
 @test "configure_webhost_cloudflared:: pushes 0600 token.env without leaking token on argv" {
@@ -384,6 +448,7 @@ INNER
 	[[ "${status}" -eq 0 ]]
 	grep -Fq -- 'systemctl is-active --quiet cloudflared' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- 'systemctl is-active --quiet docker' "${FAKE_ROOT}/pct.log"
+	grep -Fq -- 'systemctl is-active --quiet nftables' "${FAKE_ROOT}/pct.log"
 	grep -Fq -- 'curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:4173/api/health' "${FAKE_ROOT}/pct.log"
 }
 
@@ -522,7 +587,7 @@ INNER
 
 	run webhost_post_provision
 	[[ "${status}" -eq 0 ]]
-	grep -Fq -- "--exclude=.env.* --exclude=data ${src_dir}/ web-host:/var/lib/webhost/src/" "${FAKE_ROOT}/post.log"
+	grep -Fq -- "--no-owner --no-group --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r --exclude=.git --exclude=node_modules --exclude=dist --exclude=.env --exclude=.env.* --exclude=data ${src_dir}/ web-host:/var/lib/webhost/src/" "${FAKE_ROOT}/post.log"
 	grep -Fq -- "ssh docker compose --project-directory /var/lib/webhost/app -f /var/lib/webhost/app/docker-compose.yaml up -d --build --remove-orphans" "${FAKE_ROOT}/post.log"
 	grep -Fq -- 'health' "${FAKE_ROOT}/post.log"
 }
